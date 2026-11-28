@@ -18,6 +18,7 @@ use embassy_nrf::{
 };
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex};
 use embassy_time::Timer;
+use embedded_alloc::LlffHeap as Heap;
 use static_cell::{ConstStaticCell, StaticCell};
 
 pub type SpiBus = Mutex<CriticalSectionRawMutex, Spim<'static>>;
@@ -31,6 +32,12 @@ pub type SpiDevice<CS = Output<'static>> = embassy_embedded_hal::shared_bus::asy
 static SPI_BUS: StaticCell<SpiBus> = StaticCell::new();
 static LYRA_UART_RX: ConstStaticCell<[u8; 1024]> = ConstStaticCell::new([0; 1024]);
 static LYRA_UART_TX: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
+
+// One byte-aligned update can use up to FRAME_BYTES, plus allocator bookkeeping.
+const HEAP_BYTES: usize = 4 * 1024;
+#[global_allocator]
+static HEAP: Heap = Heap::empty();
+static HEAP_MEMORY: ConstStaticCell<[u8; HEAP_BYTES]> = ConstStaticCell::new([0; HEAP_BYTES]);
 
 bind_interrupts!(struct UartIrqs {
     UARTE0 => buffered_uarte::InterruptHandler<peripherals::UARTE0>;
@@ -111,6 +118,9 @@ pub async fn setup() -> Board {
     config.dcdc.reg1 = true;
 
     let p = embassy_nrf::init(config);
+    let heap = HEAP_MEMORY.take();
+    // SAFETY: The static cell hands out its storage once for the lifetime of the allocator.
+    unsafe { HEAP.init(heap.as_mut_ptr() as usize, heap.len()) };
     info!("start board setup");
 
     // MAX3051 shutdown is active high. Set these first and retain both drivers.

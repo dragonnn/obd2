@@ -4,8 +4,6 @@
 #[macro_use]
 extern crate defmt;
 
-extern crate alloc;
-
 use byte::TryWrite;
 use defmt::*;
 use embassy_executor::Spawner;
@@ -14,7 +12,6 @@ use embassy_nrf::{
     wdt::{Config, Watchdog, WatchdogHandle},
 };
 use embassy_time::{Duration, Timer};
-use embedded_alloc::LlffHeap as Heap;
 use ieee802154::mac::FooterMode;
 use ieee802154::mac::FrameSerDesContext;
 use nrf_manager::board;
@@ -28,9 +25,6 @@ mod lyra;
 mod can;
 mod eink;
 mod prelude;
-
-#[global_allocator]
-static HEAP: Heap = Heap::empty();
 
 pub struct Wdg(WatchdogHandle);
 

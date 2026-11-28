@@ -11,15 +11,18 @@ mod tests {
         gpio::{Level, Output, OutputDrive, Pin},
         peripherals::{P0_31, P1_06},
     };
-    use embassy_time::{Duration, Instant, Timer, with_timeout};
+    use embassy_time::{Duration, Instant, Ticker, Timer, with_timeout};
     use embedded_can::{Frame as _, StandardId};
     use embedded_graphics::{
+        mono_font::MonoTextStyle,
         pixelcolor::BinaryColor,
         prelude::*,
         primitives::{PrimitiveStyle, Rectangle},
+        text::{Alignment, Baseline, Text, TextStyleBuilder},
     };
     use mcp251xfd::{Error, Frame, ReceivedFrame};
-    use nrf_manager::board::{self, Can};
+    use nrf_manager::board::{self, Can, eink::PartialUpdate};
+    use profont::PROFONT_12_POINT;
 
     #[test]
     fn hello_world() {
@@ -81,6 +84,51 @@ mod tests {
         );
         defmt::unwrap!(display.sleep().await, "E-ink sleep failed");
         defmt::info!("Check the e-ink panel for FUCK!!!");
+    }
+
+    #[test]
+    #[timeout(60)]
+    async fn eink_partial_update() {
+        let total = 6;
+        let mut board = board::setup().await;
+        let display = &mut board.eink;
+        let width = 112;
+        let height = PROFONT_12_POINT.character_size.height * 2 + 2;
+        let x = (display.size().width - width) / 2;
+        let y = (display.size().height - height) / 2;
+
+        defmt::unwrap!(display.init().await, "E-ink init failed");
+        {
+            let mut update = defmt::unwrap!(display.prepare_partial_update(x, y, width, height));
+            draw_counter(&mut update, 0, total);
+        }
+        defmt::unwrap!(display.flush().await, "E-ink full refresh failed");
+
+        {
+            let mut update = defmt::unwrap!(display.prepare_partial_update(x, y, width, height));
+            let mut ticker = Ticker::every(Duration::from_secs(5));
+            for current in 1..=total {
+                ticker.next().await;
+                draw_counter(&mut update, current, total);
+                defmt::unwrap!(update.flush().await, "E-ink partial refresh failed");
+            }
+        }
+        defmt::unwrap!(display.sleep().await, "E-ink sleep failed");
+    }
+
+    fn draw_counter(update: &mut PartialUpdate<'_>, current: u32, total: u32) {
+        let message = heapless::format!(36; "Partial update\n{current}/{total}").unwrap();
+        let font = MonoTextStyle::new(&PROFONT_12_POINT, BinaryColor::On);
+        let style = TextStyleBuilder::new()
+            .alignment(Alignment::Center)
+            .baseline(Baseline::Top)
+            .build();
+        let top_center = Point::new(update.size().width as i32 / 2, 1);
+
+        update.clear(BinaryColor::Off).unwrap();
+        Text::with_text_style(&message, top_center, font, style)
+            .draw(update)
+            .unwrap();
     }
 
     #[test]
