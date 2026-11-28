@@ -11,7 +11,7 @@ use super::rpc::RpcSender;
 
 const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
-const MINIMUM_OFF_TIME: TimeDuration = TimeDuration::from_secs(1);
+const MINIMUM_OFF_TIME: TimeDuration = TimeDuration::from_secs(10);
 const SHUTDOWN_POWER_CUT_DELAY: Duration = Duration::from_secs(5);
 const MISSED_ECHO_LIMIT: u8 = 3;
 const TX_TIMEOUT: TimeDuration = TimeDuration::from_millis(100);
