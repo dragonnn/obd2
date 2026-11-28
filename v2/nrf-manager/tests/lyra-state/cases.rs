@@ -7,6 +7,7 @@ use core::{
 use std::sync::{Mutex, MutexGuard};
 
 use crate::board::LyraPower;
+use crate::car::state::{self as car, CarEvent};
 
 static CLOCK_LOCK: Mutex<()> = Mutex::new(());
 
@@ -37,6 +38,18 @@ fn setup() -> (Lyra, LyraPower, RpcSender) {
 
 fn dispatch(machine: &mut Lyra, event: LyraEvent) {
     ready(machine.dispatch(event)).unwrap();
+}
+
+fn forward_initial_ignition(machine: &mut Lyra, event: CarEvent) {
+    let requests = Box::leak(Box::new(
+        Channel::<CriticalSectionRawMutex, LyraEvent, QN>::new(),
+    ));
+    let mut car = car::new_local(LyraSender::from_channel(requests));
+    ready(car.step(Duration::ZERO));
+    assert!(requests.is_empty());
+    ready(car.dispatch(event)).unwrap();
+    dispatch(machine, requests.try_receive().unwrap());
+    assert!(requests.is_empty());
 }
 
 fn tick(machine: &mut Lyra, seconds: u64) {
@@ -70,10 +83,10 @@ fn online(machine: &mut Lyra, rpc: &RpcSender) {
 fn boot_requires_a_matching_probe_and_duplicate_power_on_does_not_reboot() {
     let _clock = reset_clock();
     let (mut machine, power, rpc) = setup();
-    assert_eq!(machine.current_state(), LyraState::ReadyToPowerOn);
-    assert!(!power.is_on());
-    dispatch(&mut machine, LyraEvent::PowerOn);
-    assert!(power.is_on());
+    assert_eq!(machine.current_state(), LyraState::AwaitPowerRequest);
+    assert!(power.0.lock().unwrap().is_empty());
+    forward_initial_ignition(&mut machine, CarEvent::IgnitionOn);
+    assert_eq!(&*power.0.lock().unwrap(), &[true]);
     assert_eq!(machine.current_state(), LyraState::Starting);
     let id = rpc.last::<EchoProbeTopic>();
     dispatch(&mut machine, LyraEvent::EchoReply { id: id + 100 });
@@ -86,6 +99,27 @@ fn boot_requires_a_matching_probe_and_duplicate_power_on_does_not_reboot() {
 }
 
 #[test]
+fn initial_ignition_off_clears_retained_power_and_allows_an_immediate_start() {
+    let _clock = reset_clock();
+    let mut power = LyraPower::default();
+    ready(power.power_on());
+    let rpc = RpcSender::default();
+    let mut machine = Lyra::new_local(LyraContext::new(power.clone(), rpc.clone()));
+    ready(machine.step(Duration::ZERO));
+    assert_eq!(&*power.0.lock().unwrap(), &[true]);
+
+    forward_initial_ignition(&mut machine, CarEvent::IgnitionOff);
+    assert_eq!(machine.current_state(), LyraState::ReadyToPowerOn);
+    assert_eq!(&*power.0.lock().unwrap(), &[true, false]);
+    assert_eq!(rpc.count::<ShutdownRequestTopic>(), 0);
+
+    dispatch(&mut machine, LyraEvent::PowerOff);
+    dispatch(&mut machine, LyraEvent::PowerOn);
+    assert_eq!(machine.current_state(), LyraState::Starting);
+    assert_eq!(&*power.0.lock().unwrap(), &[true, false, true]);
+}
+
+#[test]
 fn boot_timeout_cuts_power_then_retries_with_fresh_ids() {
     let _clock = reset_clock();
     let (mut machine, power, rpc) = setup();
@@ -95,7 +129,7 @@ fn boot_timeout_cuts_power_then_retries_with_fresh_ids() {
     assert_eq!(machine.current_state(), LyraState::Retry);
     assert!(!power.is_on());
     let probes = rpc.count::<EchoProbeTopic>();
-    tick(&mut machine, 4);
+    tick(&mut machine, MINIMUM_OFF_TIME.as_secs() - 1);
     assert_eq!(machine.current_state(), LyraState::Retry);
     assert!(!power.is_on());
     assert_eq!(rpc.count::<EchoProbeTopic>(), probes);
@@ -121,12 +155,12 @@ fn valid_echo_resets_missed_count_and_three_misses_trigger_recovery() {
     assert_eq!(machine.current_state(), LyraState::Retry);
     assert!(!power.is_on());
     let shutdown_requests = rpc.count::<ShutdownRequestTopic>();
-    tick(&mut machine, 2);
+    tick(&mut machine, MINIMUM_OFF_TIME.as_secs() - 1);
     let changes = power.0.lock().unwrap().len();
     dispatch(&mut machine, LyraEvent::PowerOff);
     assert_eq!(machine.current_state(), LyraState::MinimumOffTime);
     assert_eq!(rpc.count::<ShutdownRequestTopic>(), shutdown_requests);
-    tick(&mut machine, 3);
+    tick(&mut machine, 1);
     assert_eq!(machine.current_state(), LyraState::ReadyToPowerOn);
     assert!(!power.is_on());
     assert_eq!(power.0.lock().unwrap().len(), changes);
@@ -167,7 +201,7 @@ fn shutdown_cuts_power_five_seconds_after_the_third_missed_echo() {
 }
 
 #[test]
-fn power_on_during_shutdown_waits_five_seconds_after_the_power_cut() {
+fn power_on_during_shutdown_waits_for_the_minimum_off_time() {
     let _clock = reset_clock();
     let (mut machine, power, rpc) = setup();
     online(&mut machine, &rpc);
@@ -185,7 +219,7 @@ fn power_on_during_shutdown_waits_five_seconds_after_the_power_cut() {
     tick(&mut machine, 1);
     assert_eq!(machine.current_state(), LyraState::MinimumOffTime);
     assert!(!power.is_on());
-    tick(&mut machine, 4);
+    tick(&mut machine, MINIMUM_OFF_TIME.as_secs() - 1);
     assert!(!power.is_on());
     tick(&mut machine, 1);
     assert_eq!(machine.current_state(), LyraState::Starting);
@@ -205,7 +239,7 @@ fn ignition_off_during_minimum_off_time_cancels_the_pending_start() {
     assert_eq!(machine.current_state(), LyraState::MinimumOffTime);
     dispatch(&mut machine, LyraEvent::PowerOn);
     assert!(!power.is_on());
-    tick(&mut machine, 4);
+    tick(&mut machine, MINIMUM_OFF_TIME.as_secs() - 1);
     dispatch(&mut machine, LyraEvent::PowerOff);
     tick(&mut machine, 1);
     assert_eq!(machine.current_state(), LyraState::ReadyToPowerOn);
@@ -223,11 +257,10 @@ fn check_absolute_shutdown_deadline(ack_at_secs: Option<u64>, power_on_pending: 
     let mut running = pin!(machine.run());
     let mut cx = Context::from_waker(Waker::noop());
     assert!(running.as_mut().poll(&mut cx).is_pending());
-    channel.try_send(LyraEvent::PowerOn).unwrap();
     assert!(power.0.lock().unwrap().is_empty());
-    embassy_time::MockDriver::get().advance(latch_time);
+    channel.try_send(LyraEvent::PowerOn).unwrap();
     assert!(running.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(&*power.0.lock().unwrap(), &[false, true]);
+    assert_eq!(&*power.0.lock().unwrap(), &[true]);
     channel.try_send(LyraEvent::PowerOff).unwrap();
     assert!(running.as_mut().poll(&mut cx).is_pending());
     let id = rpc.last::<ShutdownRequestTopic>();
@@ -256,7 +289,7 @@ fn check_absolute_shutdown_deadline(ack_at_secs: Option<u64>, power_on_pending: 
     embassy_time::MockDriver::get().advance(latch_time);
     assert!(running.as_mut().poll(&mut cx).is_pending());
     assert_eq!(&power.0.lock().unwrap()[changes..], &[false]);
-    embassy_time::MockDriver::get().advance(TimeDuration::from_millis(4_999));
+    embassy_time::MockDriver::get().advance(MINIMUM_OFF_TIME - TimeDuration::from_millis(1));
     assert!(running.as_mut().poll(&mut cx).is_pending());
     assert!(!power.is_on());
     embassy_time::MockDriver::get().advance(TimeDuration::from_millis(1));
@@ -283,7 +316,7 @@ fn absolute_shutdown_deadline_cuts_power_without_any_ack() {
 }
 
 #[test]
-fn deferred_power_on_waits_five_seconds_after_the_deadline_cuts_power() {
+fn deferred_power_on_waits_for_the_minimum_off_time_after_the_deadline_cut() {
     let _clock = reset_clock();
     check_absolute_shutdown_deadline(None, true);
 }
