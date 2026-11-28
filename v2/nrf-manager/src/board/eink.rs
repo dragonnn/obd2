@@ -73,7 +73,7 @@ impl Eink {
             miso_psel: pac::SPIM3.psel().miso().read(),
             miso_config: pac::P0.pin_cnf(DC_PIN).read(),
         };
-        let reset = Reset(Output::new(rst, Level::High, OutputDrive::Standard));
+        let reset = Output::new(rst, Level::High, OutputDrive::Standard);
         let bus = SpiBusWrapper::new(SpiDevice::new(spi, cs), DataCommand, reset, busy);
         let controller = Ssd1680Controller::for_panel::<Waveshare213>();
         let mut frame = PageBuffer::new(FRAMEBUFFER.take(), WIDTH, HEIGHT, 0);
@@ -423,28 +423,6 @@ impl OutputPin for ChipSelect {
         spi.psel().miso().write_value(self.miso_psel);
         spi.enable()
             .write(|w| w.set_enable(spim::vals::Enable::Enabled));
-        Ok(())
-    }
-}
-
-struct Reset(Output<'static>);
-
-impl ErrorType for Reset {
-    type Error = Infallible;
-}
-
-impl OutputPin for Reset {
-    fn set_low(&mut self) -> Result<(), Self::Error> {
-        // Waveshare's HAT uses a 2 ms pulse. Holding RST low for epdsi's
-        // full 10 ms delay can cut panel power on the HAT.
-        self.0.set_low();
-        block_for(Duration::from_millis(2));
-        self.0.set_high();
-        Ok(())
-    }
-
-    fn set_high(&mut self) -> Result<(), Self::Error> {
-        self.0.set_high();
         Ok(())
     }
 }
