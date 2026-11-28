@@ -14,9 +14,7 @@ use embassy_time::{Delay, Duration, Timer, block_for};
 use embedded_graphics::{pixelcolor::BinaryColor, prelude::*};
 use embedded_hal::digital::{ErrorType, InputPin, OutputPin};
 use embedded_hal_async::digital::Wait;
-use epdsi::{
-    bus::EpdBusError, controllers::ssd168x::cmd, graphics::buffer::PageBuffer, prelude::*,
-};
+use epdsi::{bus::EpdBusError, graphics::buffer::PageBuffer, prelude::*};
 use static_cell::ConstStaticCell;
 
 use super::{SpiBus, SpiDevice};
@@ -91,7 +89,11 @@ impl Eink {
     /// Reset and initialize the display. Call again after deep sleep.
     pub async fn init(&mut self) -> Result<(), Error> {
         self.has_base_frame = false;
-        self.driver.init(&mut Delay).await
+        self.driver.init(&mut Delay).await?;
+        self.driver
+            .controller_mut()
+            .set_refresh_mode(Ssd1680RefreshMode::Full);
+        Ok(())
     }
 
     /// Reset and initialize the display. Call again after deep sleep.
@@ -103,15 +105,22 @@ impl Eink {
     /// Initialize or wake the panel before calling this method.
     pub async fn flush(&mut self) -> Result<(), Error> {
         self.has_base_frame = false;
-        let frame = self.frame.as_slice();
-        let bus = self.driver.bus_mut();
         // An interrupted partial refresh can still be asserting BUSY.
         Timer::after_millis(1).await;
-        bus.wait_busy(true).await?;
-        configure_panel(bus, 0x05).await?;
-        self.driver.set_window(0, 0, WIDTH - 1, HEIGHT - 1).await?;
-        write_panel_planes(&mut self.driver, 0, 0, frame).await?;
-        self.driver.refresh(&mut Delay).await?;
+        self.driver.bus_mut().wait_busy(true).await?;
+        if self.driver.controller().refresh_mode() == Ssd1680RefreshMode::Partial {
+            self.init().await?;
+        }
+
+        let driver = &mut self.driver;
+        let frame = self.frame.as_slice();
+        driver.set_window(0, 0, WIDTH - 1, HEIGHT - 1).await?;
+        driver.set_cursor(0, 0).await?;
+        driver.write_frame(ColorChannel::RedYellow, frame).await?;
+        driver.set_cursor(0, 0).await?;
+        driver
+            .display_frame(ColorChannel::BlackWhite, frame, &mut Delay)
+            .await?;
         self.displayed.copy_from_slice(frame);
         self.has_base_frame = true;
         Ok(())
@@ -203,6 +212,12 @@ pub enum PartialUpdateError {
     Panel(Error),
 }
 
+impl From<Error> for PartialUpdateError {
+    fn from(error: Error) -> Self {
+        Self::Panel(error)
+    }
+}
+
 /// Heap-backed drawing target borrowing the display until dropped.
 /// `(0, 0)` is the top-left of the requested rectangle.
 pub struct PartialUpdate<'a> {
@@ -222,14 +237,6 @@ impl PartialUpdate<'_> {
             return Err(PartialUpdateError::NeedsFullRefresh);
         }
         self.eink.has_base_frame = false;
-        self.refresh_window()
-            .await
-            .map_err(PartialUpdateError::Panel)?;
-        self.eink.has_base_frame = true;
-        Ok(())
-    }
-
-    async fn refresh_window(&mut self) -> Result<(), Error> {
         let x_start = self.x / 8 * 8;
         let x_end = self.x + self.size.width - 1;
         let y_end = self.y + self.size.height - 1;
@@ -240,7 +247,7 @@ impl PartialUpdate<'_> {
         let displayed_rows = self
             .eink
             .displayed
-            .chunks_exact_mut(ROW_BYTES)
+            .chunks_exact(ROW_BYTES)
             .skip(self.y as usize);
         for (frame, displayed) in self.frame.chunks_exact_mut(self.stride).zip(displayed_rows) {
             frame[0] = (frame[0] & first_mask) | (displayed[byte_start] & !first_mask);
@@ -248,26 +255,21 @@ impl PartialUpdate<'_> {
         }
 
         let driver = &mut self.eink.driver;
-        let bus = driver.bus_mut();
-        // Waveshare V4 resets before setting the window and writing new pixels.
-        bus.hard_reset(&mut Delay, 10).await?;
-        bus.wait_busy(true).await?;
-        configure_panel(bus, 0x80).await?;
+        driver
+            .controller_mut()
+            .set_refresh_mode(Ssd1680RefreshMode::Partial);
         driver.set_window(x_start, self.y, x_end, y_end).await?;
         driver.set_cursor(x_start, self.y).await?;
         driver
-            .write_frame(ColorChannel::BlackWhite, &self.frame)
+            .display_frame(ColorChannel::BlackWhite, &self.frame, &mut Delay)
             .await?;
 
-        let bus = driver.bus_mut();
-        bus.send_command_with_data(cmd::UPDATE_DISPLAY_CTRL2, &[0xff])
-            .await?;
-        bus.send_command(cmd::MASTER_ACTIVATE).await?;
-        Timer::after_millis(1).await;
-        bus.wait_busy(true).await?;
-
-        // Keep both RAM planes in sync with the new image for the next partial refresh.
-        write_panel_planes(driver, x_start, self.y, &self.frame).await?;
+        // Restore the RAM window after the refresh and sync both planes for the next update.
+        driver.set_window(x_start, self.y, x_end, y_end).await?;
+        for channel in [ColorChannel::BlackWhite, ColorChannel::RedYellow] {
+            driver.set_cursor(x_start, self.y).await?;
+            driver.write_frame(channel, &self.frame).await?;
+        }
         let displayed_rows = self
             .eink
             .displayed
@@ -276,6 +278,7 @@ impl PartialUpdate<'_> {
         for (frame, displayed) in self.frame.chunks_exact(self.stride).zip(displayed_rows) {
             displayed[byte_start..byte_start + self.stride].copy_from_slice(frame);
         }
+        self.eink.has_base_frame = true;
         Ok(())
     }
 }
@@ -306,32 +309,6 @@ impl DrawTarget for PartialUpdate<'_> {
         }
         Ok(())
     }
-}
-
-async fn configure_panel(bus: &mut DisplayBus, border_waveform: u8) -> Result<(), Error> {
-    let [gates_low, gates_high] = ((HEIGHT - 1) as u16).to_le_bytes();
-    bus.send_command_with_data(cmd::DRIVER_CONTROL, &[gates_low, gates_high, 0])
-        .await?;
-    bus.send_command_with_data(cmd::DATA_ENTRY_MODE, &[0x03])
-        .await?;
-    bus.send_command_with_data(cmd::DISPLAY_UPDATE_CTRL1, &[0x00, 0x80])
-        .await?;
-    bus.send_command_with_data(cmd::TEMP_CONTROL, &[0x80])
-        .await?;
-    bus.send_command_with_data(cmd::BORDER_WAVEFORM_CONTROL, &[border_waveform])
-        .await
-}
-
-async fn write_panel_planes(
-    driver: &mut PanelDriver,
-    x: u32,
-    y: u32,
-    frame: &[u8],
-) -> Result<(), Error> {
-    driver.set_cursor(x, y).await?;
-    driver.write_frame(ColorChannel::BlackWhite, frame).await?;
-    driver.set_cursor(x, y).await?;
-    driver.write_frame(ColorChannel::RedYellow, frame).await
 }
 
 // epdsi sets DC before taking the SPI mutex. These writes only preload the
