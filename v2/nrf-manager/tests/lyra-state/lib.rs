@@ -9,6 +9,22 @@ macro_rules! warn {
     ($($args:tt)*) => {};
 }
 
+#[cfg(test)]
+mod prelude {
+    pub use crate::lyra::state::{LyraEvent, LyraSender, sender as lyra_event_sender};
+}
+
+#[cfg(test)]
+mod car {
+    pub mod state {
+        include!("../../src/car/state.rs");
+
+        pub(crate) fn new_local(lyra_event_sender: LyraSender) -> Car {
+            Car::new_local(CarContext { lyra_event_sender })
+        }
+    }
+}
+
 pub mod board {
     use embassy_time::{Duration, Timer};
     use std::sync::{Arc, Mutex};

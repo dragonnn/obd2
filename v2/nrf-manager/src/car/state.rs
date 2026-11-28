@@ -1,6 +1,5 @@
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use hsmc::Duration;
 use hsmc::statechart;
 
 use crate::prelude::*;
@@ -19,7 +18,13 @@ statechart! {
     Car {
         context: CarContext;
         events: CarEvent;
-        default(Shutdown);
+        default(AwaitIgnition);
+
+        state AwaitIgnition {
+            on(IgnitionOff) => Shutdown;
+            on(IgnitionOn) => Driving;
+        }
+
         state Shutdown {
             entry: on_enter;
             on(IgnitionOn) => Driving;

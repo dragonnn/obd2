@@ -130,8 +130,13 @@ statechart! {
     Lyra {
         context: LyraContext;
         events: LyraEvent;
-        entry: initialize_power_off;
-        default(ReadyToPowerOn);
+        default(AwaitPowerRequest);
+
+        state AwaitPowerRequest {
+            on(PowerOn) => PowerOn;
+            on(PowerOff) => initialize_power_off;
+            on(PowerOff) => ReadyToPowerOn;
+        }
 
         state PowerOff {
             default(CutPower);
@@ -209,8 +214,9 @@ statechart! {
     }
 }
 
-impl LyraActions for LyraActionContext<'_> {
+impl LyraAwaitPowerRequestActions for LyraActionContext<'_> {
     async fn initialize_power_off(&mut self) {
+        // The latch can retain power across an nRF reset.
         self.lyra_power.power_off().await;
         info!("Lyra power off");
     }
