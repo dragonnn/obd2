@@ -40,7 +40,7 @@ const DC_PIN: usize = 23; // P0.23 / J6.4, shared with the CAN controllers' SDO.
 const CAN_SDO_RELEASE_CYCLES: u32 = 128;
 
 type DisplaySpi = SpiDevice<ChipSelect>;
-type DisplayBus = SpiBusWrapper<DisplaySpi, DataCommand, Reset, Busy>;
+type DisplayBus = SpiBusWrapper<DisplaySpi, DataCommand, Output<'static>, Busy>;
 type PanelDriver = EpdDriver<DisplayBus, Ssd1680Controller, Waveshare213>;
 pub type Error = EpdBusError<
     <SpiDevice as embedded_hal::spi::ErrorType>::Error,
