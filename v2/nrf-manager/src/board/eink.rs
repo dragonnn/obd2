@@ -10,15 +10,20 @@ use embassy_nrf::{
     peripherals::{P0_31, P1_04, P1_06},
 };
 use embassy_time::{Delay, Duration, block_for};
+use embedded_graphics::{pixelcolor::BinaryColor, prelude::*};
 use embedded_hal::digital::{ErrorType, InputPin, OutputPin};
 use embedded_hal_async::digital::Wait;
-use epdsi::{bus::EpdBusError, prelude::*};
+use epdsi::{bus::EpdBusError, graphics::buffer::PageBuffer, prelude::*};
+use static_cell::ConstStaticCell;
 
 use super::{SpiBus, SpiDevice};
 
 pub const WIDTH: u32 = 122;
 pub const HEIGHT: u32 = 250;
 pub const FRAME_BYTES: usize = WIDTH.div_ceil(8) as usize * HEIGHT as usize;
+
+// Zero-initialized so the framebuffer lives in RAM without a flash initializer.
+static FRAMEBUFFER: ConstStaticCell<[u8; FRAME_BYTES]> = ConstStaticCell::new([0; FRAME_BYTES]);
 
 struct Waveshare213;
 
@@ -40,8 +45,11 @@ pub type Error = EpdBusError<
     Infallible,
 >;
 
+/// Monochrome drawing target with native panel coordinates. `On` is black and `Off` is white.
+/// Drawing updates the framebuffer. Call [`Self::flush`] to refresh the panel.
 pub struct Eink {
     driver: EpdDriver<DisplayBus, Ssd1680Controller, Waveshare213>,
+    frame: PageBuffer<'static>,
 }
 
 impl Eink {
@@ -60,8 +68,11 @@ impl Eink {
         let reset = Reset(Output::new(rst, Level::High, OutputDrive::Standard));
         let bus = SpiBusWrapper::new(SpiDevice::new(spi, cs), DataCommand, reset, busy);
         let controller = Ssd1680Controller::for_panel::<Waveshare213>();
+        let mut frame = PageBuffer::new(FRAMEBUFFER.take(), WIDTH, HEIGHT, 0);
+        frame.clear_byte(0xFF);
         Self {
             driver: EpdDriver::new(bus, controller),
+            frame,
         }
     }
 
@@ -75,16 +86,43 @@ impl Eink {
         self.init().await
     }
 
-    /// Refresh from a full monochrome frame with 16 bytes per row and 1 for white.
-    pub async fn display_frame(&mut self, frame: &[u8; FRAME_BYTES]) -> Result<(), Error> {
+    /// Send the framebuffer to the panel and wait for a full refresh.
+    /// Initialize or wake the panel before calling this method.
+    pub async fn flush(&mut self) -> Result<(), Error> {
         self.driver.set_cursor(0, 0).await?;
         self.driver
-            .display_frame(ColorChannel::BlackWhite, frame, &mut Delay)
+            .display_frame(ColorChannel::BlackWhite, self.frame.as_slice(), &mut Delay)
             .await
     }
 
     pub async fn sleep(&mut self) -> Result<(), Error> {
         self.driver.sleep(&mut Delay).await
+    }
+}
+
+impl OriginDimensions for Eink {
+    fn size(&self) -> Size {
+        Size::new(WIDTH, HEIGHT)
+    }
+}
+
+impl DrawTarget for Eink {
+    type Color = BinaryColor;
+    type Error = Infallible;
+
+    fn draw_iter<I>(&mut self, pixels: I) -> Result<(), Self::Error>
+    where
+        I: IntoIterator<Item = Pixel<Self::Color>>,
+    {
+        self.frame.draw_iter(pixels)
+    }
+
+    fn clear(&mut self, color: Self::Color) -> Result<(), Self::Error> {
+        self.frame.clear_byte(match color {
+            BinaryColor::On => 0x00,
+            BinaryColor::Off => 0xFF,
+        });
+        Ok(())
     }
 }
 

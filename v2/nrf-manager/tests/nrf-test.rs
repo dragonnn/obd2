@@ -13,9 +13,13 @@ mod tests {
     };
     use embassy_time::{Duration, Instant, Timer, with_timeout};
     use embedded_can::{Frame as _, StandardId};
-    use epdsi::graphics::buffer::{DisplayRotation, PageBuffer};
+    use embedded_graphics::{
+        pixelcolor::BinaryColor,
+        prelude::*,
+        primitives::{PrimitiveStyle, Rectangle},
+    };
     use mcp251xfd::{Error, Frame, ReceivedFrame};
-    use nrf_manager::board::{self, Can, eink};
+    use nrf_manager::board::{self, Can};
 
     #[test]
     fn hello_world() {
@@ -43,21 +47,22 @@ mod tests {
             "#      ###   #### #   # # # #",
         ];
         let scale = 3;
-        let left = (eink::HEIGHT - message[0].len() as u32 * scale) / 2;
-        let top = (eink::WIDTH - message.len() as u32 * scale) / 2;
-        let mut frame = [0xFF; eink::FRAME_BYTES];
-        let mut canvas = PageBuffer::new(&mut frame, eink::WIDTH, eink::HEIGHT, 0);
-        canvas.set_rotation(DisplayRotation::Rotate90);
+        let size = display.size();
+        let left = (size.height as i32 - message[0].len() as i32 * scale) / 2;
+        let top = (size.width as i32 - message.len() as i32 * scale) / 2;
+        let square = Size::new_equal(scale as u32);
+        let ink = PrimitiveStyle::with_fill(BinaryColor::On);
+        display.clear(BinaryColor::Off).unwrap();
         for (row, pixels) in message.iter().enumerate() {
             for (column, pixel) in pixels.bytes().enumerate() {
                 if pixel == b'#' {
-                    let x = left + column as u32 * scale;
-                    let y = top + row as u32 * scale;
-                    for dy in 0..scale {
-                        for dx in 0..scale {
-                            canvas.set_pixel(x + dx, y + dy, true);
-                        }
-                    }
+                    let x = left + column as i32 * scale;
+                    let y = top + row as i32 * scale;
+                    // Rotate the landscape message into native panel coordinates.
+                    Rectangle::new(Point::new(size.width as i32 - y - scale, x), square)
+                        .into_styled(ink)
+                        .draw(display)
+                        .unwrap();
                 }
             }
         }
@@ -66,7 +71,7 @@ mod tests {
         defmt::unwrap!(display.init().await, "E-ink init failed");
         defmt::info!("Refreshing e-ink panel");
         let refresh_started = Instant::now();
-        defmt::unwrap!(display.display_frame(&frame).await, "E-ink refresh failed");
+        defmt::unwrap!(display.flush().await, "E-ink refresh failed");
         let refresh_ms = refresh_started.elapsed().as_millis();
         // A full refresh takes seconds. A quick SPI write alone can succeed with BUSY stuck low.
         defmt::assert!(
