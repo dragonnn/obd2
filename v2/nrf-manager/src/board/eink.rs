@@ -1,6 +1,7 @@
 //! Waveshare 2.13-inch monochrome HAT (FPC-A002, SSD1680).
 
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use core::convert::Infallible;
 
 use defmt::{info, warn};
@@ -10,12 +11,13 @@ use embassy_nrf::{
     pac::{self, gpio, shared, spim},
     peripherals::{P0_31, P1_04, P1_06},
 };
+use embassy_sync::blocking_mutex::CriticalSectionMutex;
 use embassy_time::{Delay, Duration, Timer, block_for};
 use embedded_graphics::{pixelcolor::BinaryColor, prelude::*};
 use embedded_hal::digital::{ErrorType, InputPin, OutputPin};
 use embedded_hal_async::digital::Wait;
 use epdsi::{bus::EpdBusError, graphics::buffer::PageBuffer, prelude::*};
-use static_cell::ConstStaticCell;
+use static_cell::{ConstStaticCell, StaticCell};
 
 use super::{SpiBus, SpiDevice};
 
@@ -40,7 +42,7 @@ const DC_PIN: usize = 23; // P0.23 / J6.4, shared with the CAN controllers' SDO.
 const CAN_SDO_RELEASE_CYCLES: u32 = 128;
 
 type DisplaySpi = SpiDevice<ChipSelect>;
-type DisplayBus = SpiBusWrapper<DisplaySpi, DataCommand, Output<'static>, Busy>;
+type DisplayBus = SpiBusWrapper<DisplaySpi, DataCommand, Reset, Busy>;
 type PanelDriver = EpdDriver<DisplayBus, Ssd1680Controller, Waveshare213>;
 pub type Error = EpdBusError<
     <SpiDevice as embedded_hal::spi::ErrorType>::Error,
@@ -53,6 +55,7 @@ pub type Error = EpdBusError<
 /// Drawing updates the framebuffer. Call [`Self::flush`] to refresh the panel.
 pub struct Eink {
     driver: PanelDriver,
+    reset: Reset,
     frame: PageBuffer<'static>,
     // Retain pixels already on the panel so byte-aligned writes preserve neighbors
     // even when the main framebuffer has pending changes outside the requested region.
@@ -73,20 +76,21 @@ impl Eink {
             miso_psel: pac::SPIM3.psel().miso().read(),
             miso_config: pac::P0.pin_cnf(DC_PIN).read(),
         };
-        let reset = Output::new(rst, Level::High, OutputDrive::Standard);
+        let reset = Reset::new(Output::new(rst, Level::Low, OutputDrive::Standard));
         let bus = SpiBusWrapper::new(SpiDevice::new(spi, cs), DataCommand, reset, busy);
         let controller = Ssd1680Controller::for_panel::<Waveshare213>();
         let mut frame = PageBuffer::new(FRAMEBUFFER.take(), WIDTH, HEIGHT, 0);
         frame.clear_byte(0xFF);
         Self {
             driver: EpdDriver::new(bus, controller),
+            reset,
             frame,
             displayed: DISPLAYED_FRAME.take(),
             has_base_frame: false,
         }
     }
 
-    /// Reset and initialize the display. Call again after deep sleep.
+    /// Power up, reset, and initialize the display. Call again after power-off or deep sleep.
     pub async fn init(&mut self) -> Result<(), Error> {
         self.has_base_frame = false;
         self.driver.init(&mut Delay).await?;
@@ -96,7 +100,7 @@ impl Eink {
         Ok(())
     }
 
-    /// Reset and initialize the display. Call again after deep sleep.
+    /// Power up and reinitialize the display after power-off or deep sleep.
     pub async fn wakeup(&mut self) -> Result<(), Error> {
         self.init().await
     }
@@ -175,6 +179,12 @@ impl Eink {
     pub async fn sleep(&mut self) -> Result<(), Error> {
         self.has_base_frame = false;
         self.driver.sleep(&mut Delay).await
+    }
+
+    /// Hold RST low to shut off the HAT's power switch.
+    pub fn power_off(&mut self) {
+        self.has_base_frame = false;
+        self.reset.set_level(Level::Low);
     }
 }
 
@@ -307,6 +317,38 @@ impl DrawTarget for PartialUpdate<'_> {
                 self.eink.frame.set_pixel(self.x + x, self.y + y, black);
             }
         }
+        Ok(())
+    }
+}
+
+type ResetOutput = CriticalSectionMutex<RefCell<Output<'static>>>;
+
+#[derive(Clone, Copy)]
+struct Reset(&'static ResetOutput);
+
+impl Reset {
+    fn new(output: Output<'static>) -> Self {
+        static OUTPUT: StaticCell<ResetOutput> = StaticCell::new();
+        Self(OUTPUT.init(CriticalSectionMutex::new(RefCell::new(output))))
+    }
+
+    fn set_level(&self, level: Level) {
+        self.0.lock(|output| output.borrow_mut().set_level(level));
+    }
+}
+
+impl ErrorType for Reset {
+    type Error = Infallible;
+}
+
+impl OutputPin for Reset {
+    fn set_low(&mut self) -> Result<(), Self::Error> {
+        self.set_level(Level::Low);
+        Ok(())
+    }
+
+    fn set_high(&mut self) -> Result<(), Self::Error> {
+        self.set_level(Level::High);
         Ok(())
     }
 }

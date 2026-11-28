@@ -29,10 +29,8 @@ statechart! {
 
 impl EinkSleepActions for EinkActionContext<'_> {
     async fn on_enter(&mut self) {
-        if let Err(err) = self.eink.sleep().await {
-            error!("eink sleep failed");
-        }
-        info!("eink suspended");
+        self.eink.power_off();
+        info!("eink powered off");
     }
 }
 
