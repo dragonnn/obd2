@@ -25,6 +25,8 @@ mod state;
 mod car;
 mod lyra;
 
+mod can;
+mod eink;
 mod prelude;
 
 #[global_allocator]
@@ -74,7 +76,7 @@ async fn main(spawner: Spawner) {
         spi: _spi,
         mut can_listen,
         mut can_obd2,
-        eink: _eink,
+        eink,
         lyra_uart,
         ext_uart: _ext_uart,
         radio: _radio,
@@ -91,6 +93,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(lyra::rpc::run(rpc_server).unwrap());
     spawner.spawn(car::ignition::run(pins.ignition).unwrap());
     spawner.spawn(car::state::run().unwrap());
+    spawner.spawn(eink::state::run(eink).unwrap());
     spawner.spawn(lyra::state::run(pins.lyra_power, rpc_sender).unwrap());
 
     loop {

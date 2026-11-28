@@ -70,6 +70,11 @@ impl Eink {
         self.driver.init(&mut Delay).await
     }
 
+    /// Reset and initialize the display. Call again after deep sleep.
+    pub async fn wakeup(&mut self) -> Result<(), Error> {
+        self.init().await
+    }
+
     /// Refresh from a full monochrome frame with 16 bytes per row and 1 for white.
     pub async fn display_frame(&mut self, frame: &[u8; FRAME_BYTES]) -> Result<(), Error> {
         self.driver.set_cursor(0, 0).await?;
