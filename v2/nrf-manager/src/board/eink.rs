@@ -51,8 +51,8 @@ pub type Error = EpdBusError<
     Infallible,
 >;
 
-/// Monochrome drawing target with native panel coordinates. `On` is black and `Off` is white.
-/// Drawing updates the framebuffer. Call [`Self::flush`] to refresh the panel.
+/// Monochrome drawing target with native panel coordinates. `On` encodes black in the framebuffer.
+/// Call [`Self::flush`] to refresh the panel with black and white inverted.
 pub struct Eink {
     driver: PanelDriver,
     reset: Reset,
@@ -94,6 +94,11 @@ impl Eink {
     pub async fn init(&mut self) -> Result<(), Error> {
         self.has_base_frame = false;
         self.driver.init(&mut Delay).await?;
+        // Invert B/W RAM for display updates and retain the source-output mode.
+        self.driver
+            .bus_mut()
+            .send_command_with_data(0x21, &[0x08, 0x80])
+            .await?;
         self.driver
             .controller_mut()
             .set_refresh_mode(Ssd1680RefreshMode::Full);
