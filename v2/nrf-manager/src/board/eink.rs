@@ -420,7 +420,6 @@ impl OutputPin for ChipSelect {
             spi.tasks_stop().write_value(1);
             while spi.events_stopped().read() == 0 {}
         }
-        warn!("chip select deassert");
         self.pin.set_high();
         spi.enable()
             .write(|w| w.set_enable(spim::vals::Enable::Disabled));
