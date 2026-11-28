@@ -340,13 +340,11 @@ impl ErrorType for Busy {
 impl InputPin for Busy {
     fn is_high(&mut self) -> Result<bool, Self::Error> {
         let high = self.0.is_high();
-        info!("E-ink BUSY high: {}", high);
         Ok(high)
     }
 
     fn is_low(&mut self) -> Result<bool, Self::Error> {
         let low = self.0.is_low();
-        info!("E-ink BUSY low: {}", low);
         Ok(low)
     }
 }
@@ -358,9 +356,7 @@ impl Wait for Busy {
     }
 
     async fn wait_for_low(&mut self) -> Result<(), Self::Error> {
-        defmt::trace!("E-ink BUSY high before idle wait: {}", self.0.is_high());
         self.0.wait_for_low().await;
-        defmt::trace!("E-ink BUSY released");
         Ok(())
     }
 
