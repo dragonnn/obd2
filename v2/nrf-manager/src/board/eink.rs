@@ -430,7 +430,6 @@ impl OutputPin for ChipSelect {
         });
         spi.enable()
             .write(|w| w.set_enable(spim::vals::Enable::Enabled));
-        warn!("chip select assert");
         self.pin.set_low();
         Ok(())
     }
