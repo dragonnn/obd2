@@ -7,13 +7,13 @@ pub mod pids;
 
 use alloc::string::String;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use crc::{Crc, CRC_32_ISCSI};
+use crc::{CRC_32_ISCSI, Crc};
 use defmt::Format;
-use postcard::to_vec_crc32;
+use postcard::heapless_v0_9::to_vec_crc32;
 use serde::{Deserialize, Serialize};
 use serde_encrypt::{
-    serialize::impls::PostcardSerializer, shared_key::SharedKey, traits::SerdeEncryptSharedKey,
-    EncryptedMessage,
+    EncryptedMessage, serialize::impls::PostcardSerializer, shared_key::SharedKey,
+    traits::SerdeEncryptSharedKey,
 };
 
 pub static ID_COUNTER: AtomicU32 = AtomicU32::new(0);

@@ -8,7 +8,7 @@ serde = { version = "1.0.229", default-features = false, features = ["derive"] }
 serde-encrypt = { version = "0.7.0", default-features = false }
 defmt = "1.2.0"
 strum = { version = "0.28", features = ["derive"], default-features = false }
-postcard = { version = "1.2.0", features = ["use-crc", "alloc"] }
+postcard = { version = "1.2.0", features = ["use-crc", "alloc", "heapless-v0_9"] }
 crc = "3.4.0"
 heapless = { package = "heapless", version = "0.9.4", features = [] }
 num-traits = { version = "0.2", default-features = false, features = ["libm"] }
