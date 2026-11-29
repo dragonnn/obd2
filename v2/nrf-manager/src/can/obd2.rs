@@ -181,12 +181,13 @@ statechart! {
         events: Obd2Event;
         default(Sleep);
 
+        on(SelectSet(Obd2PidSets::IgnitionOn)) => IgnitionOn;
+        on(SelectSet(Obd2PidSets::IgnitionOff)) => IgnitionOff;
+        on(SelectSet(Obd2PidSets::Charging)) => Charging;
+        on(SelectSet(Obd2PidSets::None)) => Sleep;
+
         state Sleep {
             entry: on_enter;
-            on(SelectSet(Obd2PidSets::IgnitionOn)) => IgnitionOn;
-            on(SelectSet(Obd2PidSets::IgnitionOff)) => IgnitionOff;
-            on(SelectSet(Obd2PidSets::Charging)) => Charging;
-            on(SelectSet(Obd2PidSets::None)) => Sleep;
         }
 
         state IgnitionOn {
