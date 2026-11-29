@@ -1,3 +1,9 @@
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
+use hsmc::statechart;
+
+use crate::prelude::*;
+
 use crate::board::Can;
 
 pub struct Obd2 {
@@ -28,9 +34,15 @@ impl Obd2 {
     pub async fn reset(&mut self) {
         todo!()
     }
+
+    pub async fn sleep(&mut self) {
+        if let Err(err) = self.can.sleep().await {
+            error!("obd2 can sleep failed");
+        }
+    }
 }
 
-#[derive(Format, Clone, Copy, PartialEq, Eq)]
+#[derive(Format, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Obd2PidSets {
     IgnitionOn,
     IgnitionOff,
@@ -152,6 +164,69 @@ impl Obd2PidSets {
         };
         embassy_time::Timer::after(delay).await;
     }
+}
+
+#[derive(Debug, Clone)]
+pub enum Obd2Event {
+    SelectSet(Obd2PidSets),
+}
+
+pub struct Obd2Context {
+    obd2: Obd2,
+}
+
+statechart! {
+    Obd2State {
+        context: Obd2Context;
+        events: Obd2Event;
+        default(Sleep);
+
+        state Sleep {
+            entry: on_enter;
+            on(SelectSet(Obd2PidSets::IgnitionOn)) => IgnitionOn;
+            on(SelectSet(Obd2PidSets::IgnitionOff)) => IgnitionOff;
+            on(SelectSet(Obd2PidSets::Charging)) => Charging;
+            on(SelectSet(Obd2PidSets::None)) => Sleep;
+        }
+
+        state IgnitionOn {
+            entry: on_enter;
+        }
+
+        state IgnitionOff {
+            entry: on_enter;
+        }
+
+        state Charging {
+            entry: on_enter;
+        }
+    }
+}
+
+impl Obd2StateSleepActions for Obd2StateActionContext<'_> {
+    async fn on_enter(&mut self) {
+        self.obd2.sleep();
+    }
+}
+
+impl Obd2StateIgnitionOnActions for Obd2StateActionContext<'_> {
+    async fn on_enter(&mut self) {}
+}
+
+impl Obd2StateIgnitionOffActions for Obd2StateActionContext<'_> {
+    async fn on_enter(&mut self) {}
+}
+
+impl Obd2StateChargingActions for Obd2StateActionContext<'_> {
+    async fn on_enter(&mut self) {}
+}
+
+pub const QN: usize = 8;
+
+pub static EVENT_CHAN: Channel<CriticalSectionRawMutex, Obd2Event, QN> = Channel::new();
+
+pub fn sender() -> Obd2StateSender {
+    Obd2StateSender::from_channel(&EVENT_CHAN)
 }
 
 #[embassy_executor::task]
