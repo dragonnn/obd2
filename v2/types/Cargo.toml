@@ -1,0 +1,25 @@
+[package]
+name = "types"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1.0.229", default-features = false, features = ["derive"] }
+serde-encrypt = { version = "0.7.0", default-features = false }
+defmt = "1.2.0"
+strum = { version = "0.28", features = ["derive"], default-features = false }
+postcard = { version = "1.2.0", features = ["use-crc", "alloc"] }
+crc = "3.4.0"
+heapless = { package = "heapless", version = "0.9.4", features = [] }
+num-traits = { version = "0.2", default-features = false, features = ["libm"] }
+
+egui-probe = { version = "0.14.0", optional = true, features = ["derive"] }
+
+embedded-can = "0.4.1"
+
+[features]
+default = []
+id_modem = []
+id_obd2dashboard = []
+id_ha_daemon = []
+egui = ["dep:egui-probe"]
