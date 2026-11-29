@@ -5,7 +5,7 @@
 mod can;
 pub mod eink;
 
-pub use can::Can;
+pub use can::{Can, Error as CanError};
 use defmt::{error, info, warn};
 pub use eink::Eink;
 use embassy_nrf::{
@@ -66,10 +66,8 @@ pub struct Board {
 /// I2C and ADC pins retain their types for use with peripheral drivers.
 #[allow(dead_code)]
 pub struct Pins {
-    pub can_obd2_int: Input<'static>, // P1.10, NRF_CAN1_INT, U16 MCP2518FD
-    pub can_listen_int: Input<'static>, // P1.13, NRF_CAN2_INT, U15 MCP2518FD
-    pub cs3_eink: Output<'static>,    // P1.11, NRF_CS3_EINK
-    pub rst: Output<'static>,         // P0.29, NRF_RST
+    pub cs3_eink: Output<'static>, // P1.11, NRF_CS3_EINK
+    pub rst: Output<'static>,      // P0.29, NRF_RST
 
     pub scl: Peri<'static, peripherals::P0_12>, // NRF_SCL, J2.2
     pub sda: Peri<'static, peripherals::P1_09>, // NRF_SDA, J2.3
@@ -144,8 +142,6 @@ pub async fn setup() -> Board {
     spi_config.mosi_drive = OutputDrive::HighDrive;
 
     let pins = Pins {
-        can_obd2_int: Input::new(p.P1_10, Pull::Up),
-        can_listen_int: Input::new(p.P1_13, Pull::Up),
         cs3_eink: Output::new(p.P1_11, Level::High, OutputDrive::HighDrive),
         rst: Output::new(p.P0_29, Level::High, OutputDrive::Standard),
         scl: p.P0_12,
@@ -164,8 +160,16 @@ pub async fn setup() -> Board {
     let mut board = Board {
         pins,
         spi,
-        can_listen: Can::new(SpiDevice::new(spi, can_listen_cs), can_listen_shdn),
-        can_obd2: Can::new(SpiDevice::new(spi, can_obd2_cs), can_obd2_shdn),
+        can_listen: Can::new(
+            SpiDevice::new(spi, can_listen_cs),
+            can_listen_shdn,
+            Input::new(p.P1_13, Pull::Up), // NRF_CAN2_INT, U15
+        ),
+        can_obd2: Can::new(
+            SpiDevice::new(spi, can_obd2_cs),
+            can_obd2_shdn,
+            Input::new(p.P1_10, Pull::Up), // NRF_CAN1_INT, U16
+        ),
         // J6.3 NRF_SPI_CS, J6.2 NRF_SPI_IRQ, J6.1 NRF_SPI_RST.
         eink: Eink::new(spi, p.P0_31, p.P1_04, p.P1_06),
         lyra_uart: BufferedUarte::new(

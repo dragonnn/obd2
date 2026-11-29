@@ -3,14 +3,16 @@ use core::any::TypeId;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::Instant;
+use embedded_can::{Frame as _, Id};
 use heapless::index_map::{Entry, FnvIndexMap};
 use hsmc::Duration;
 use hsmc::statechart;
+use mcp251xfd::{Frame, ReceivedFrame};
 use types::pids::CanFrame;
 
 use crate::prelude::*;
 
-use crate::board::Can;
+use crate::board::{Can, CanError};
 
 pub struct Obd2 {
     can: Can,
@@ -23,9 +25,16 @@ pub struct Obd2 {
 }
 
 pub enum Obd2Error {
+    Can(CanError),
     Parse,
     DataNotFound,
     FrameToShort,
+}
+
+impl From<CanError> for Obd2Error {
+    fn from(error: CanError) -> Self {
+        Self::Can(error)
+    }
 }
 
 impl Obd2 {
@@ -49,40 +58,44 @@ impl Obd2 {
     }
 
     async fn request<'a>(&'a mut self, request: &CanFrame) -> Result<&'a [u8], Obd2Error> {
-        self.mcp2515.clear_interrupts().await?;
-        let flow_control = unwrap!(CanFrame::new(
+        self.can.reset_rx_fifo().await?;
+        let flow_control = unwrap!(Frame::new(
             request.id(),
             &[0x30, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00]
         ));
-        self.mcp2515
-            .load_tx_buffer(TxBuffer::TXB0, &request)
-            .await?;
-        self.mcp2515.request_to_send(TxBuffer::TXB0).await?;
+        let request = unwrap!(if request.is_remote_frame() {
+            Frame::new_remote(request.id(), request.dlc())
+        } else {
+            Frame::new(request.id(), request.data())
+        });
+        self.can.transmit(&request).await?;
         //info!("obd2 request sent");
-        let mut can_frames = [None, None];
         let obd2_data: Option<&[u8]>;
         let mut obd2_message_length = None;
         let mut obd2_message_id = 0;
-        let request_id_raw = request.id_header.get_i32();
+        let request_id_raw = match request.id() {
+            Id::Standard(id) => i32::from(id.as_raw()),
+            Id::Extended(id) => id.as_raw() as i32,
+        };
         let expected_response_id = request_id_raw + 8;
 
         let mut got_any_valid_frame = false;
 
         'outer: loop {
-            can_frames = [None, None];
-            let rx_status = self.mcp2515.rx_status().await?;
-            if rx_status.rx0if() {
-                let frame = self.mcp2515.read_rx_buffer(RxBuffer::RXB0).await?;
-                //info!("rx0if: {=[u8]:x} {=i32:x}", frame.data, frame.id_header.get_i32());
-                can_frames[0] = Some(frame);
-            }
-            if rx_status.rx1if() {
-                let frame = self.mcp2515.read_rx_buffer(RxBuffer::RXB1).await?;
-                //info!("rx1if: {=[u8]:x} {=i32:x}", frame.data, frame.id_header.get_i32());
-                can_frames[1] = Some(frame);
-            }
-            for can_frame in can_frames.iter().flatten() {
-                let frame_id_raw = can_frame.id_header.get_i32();
+            loop {
+                let rx = match self.can.receive().await {
+                    Ok(rx) => rx,
+                    Err(CanError::RxFifoEmpty) => break,
+                    Err(error) => return Err(error.into()),
+                };
+                let ReceivedFrame::Classic(can_frame) = rx.frame else {
+                    continue;
+                };
+                let frame_id_raw = match can_frame.id() {
+                    Id::Standard(id) => i32::from(id.as_raw()),
+                    Id::Extended(id) => id.as_raw() as i32,
+                };
+                let payload = can_frame.data();
                 let is_expected = if request_id_raw == 0x7DF {
                     (0x7E8..=0x7EF).contains(&frame_id_raw)
                 } else {
@@ -91,58 +104,54 @@ impl Obd2 {
                 if !is_expected {
                     warn!(
                         "unexpected CAN ID: {=i32:#06x}, expected {=i32:#06x}, data: {=[u8]:#04x}",
-                        frame_id_raw, expected_response_id, can_frame.data
+                        frame_id_raw, expected_response_id, payload
                     );
                     continue;
                 }
 
-                let obd2_frame_type = can_frame.data[0] & 0xF0;
+                if payload.is_empty() {
+                    continue;
+                }
+                // Keep the eight-byte input used by the existing ISO-TP parser.
+                let mut data = [0; 8];
+                data[..payload.len()].copy_from_slice(payload);
+                let obd2_frame_type = data[0] & 0xF0;
 
                 match obd2_frame_type {
                     0x02 | 0x04 | 0x00 => {
-                        //internal_debug!("single frame {:x?}", can_frame.data);
+                        //internal_debug!("single frame {:x?}", data);
                         self.obd2_message_buffer.clear();
-                        self.obd2_message_buffer.extend_from_slice(&can_frame.data);
+                        let _ = self.obd2_message_buffer.extend_from_slice(&data);
                         obd2_data = Some(self.obd2_message_buffer.as_slice());
                         got_any_valid_frame = true;
                         break 'outer;
                     }
                     0x10 => {
                         self.obd2_message_buffer.clear();
-                        obd2_message_length = Some(
-                            ((can_frame.data[0] & 0x0F) as usize) << 8 | can_frame.data[1] as usize,
-                        );
-                        //internal_debug!("first frame {:x?}", can_frame.data);
-                        self.mcp2515
-                            .load_tx_buffer(TxBuffer::TXB0, &flow_control)
-                            .await?;
-                        self.mcp2515.request_to_send(TxBuffer::TXB0).await?;
+                        obd2_message_length =
+                            Some(((data[0] & 0x0F) as usize) << 8 | data[1] as usize);
+                        //internal_debug!("first frame {:x?}", data);
+                        self.can.transmit(&flow_control).await?;
 
-                        unwrap!(
-                            self.obd2_message_buffer
-                                .extend_from_slice(&can_frame.data[2..])
-                                .ok()
-                        );
+                        unwrap!(self.obd2_message_buffer.extend_from_slice(&data[2..]).ok());
 
                         got_any_valid_frame = true;
 
                         obd2_message_id = 0;
                     }
                     0x30 => {
-                        let timeout_ms = can_frame.data[2];
+                        let _timeout_ms = data[2];
                         got_any_valid_frame = true;
                     }
                     0x20 => {
-                        //internal_debug!("consecutive frame {:x?}", can_frame.data);
+                        //internal_debug!("consecutive frame {:x?}", data);
                         if let Some(obd2_message_length) = obd2_message_length {
-                            let new_obd2_message_id = can_frame.data[0] & 0x0F;
+                            let new_obd2_message_id = data[0] & 0x0F;
                             if new_obd2_message_id == obd2_message_id + 1 {
                                 unwrap!(
-                                    self.obd2_message_buffer
-                                        .extend_from_slice(&can_frame.data[1..])
-                                        .ok()
+                                    self.obd2_message_buffer.extend_from_slice(&data[1..]).ok()
                                 );
-                                //unwrap!(self.obd2_message_buffer.extend_from_slice(&can_frame.data));
+                                //unwrap!(self.obd2_message_buffer.extend_from_slice(&data));
                                 if self.obd2_message_buffer.len() >= obd2_message_length {
                                     //self.obd2_message_buffer.truncate(obd2_message_length);
                                     obd2_data = Some(self.obd2_message_buffer.as_slice());
@@ -162,23 +171,16 @@ impl Obd2 {
                         }
                     }
                     _ => {
-                        if can_frame.data[0] == 0x03 {
-                            //internal_debug!("single frame in 0x03 {:x?}", can_frame.data);
+                        if data[0] == 0x03 {
+                            //internal_debug!("single frame in 0x03 {:x?}", data);
                             self.obd2_message_buffer.clear();
-                            if self
-                                .obd2_message_buffer
-                                .extend_from_slice(&can_frame.data)
-                                .is_err()
-                            {
+                            if self.obd2_message_buffer.extend_from_slice(&data).is_err() {
                                 error!("frame too long for buffer");
                             }
                             obd2_data = Some(self.obd2_message_buffer.as_slice());
                             break 'outer;
                         } else {
-                            error!(
-                                "unknown frame: {} {=[u8]:#04x}",
-                                obd2_frame_type, can_frame.data
-                            );
+                            error!("unknown frame: {} {=[u8]:#04x}", obd2_frame_type, payload);
                         }
                     }
                 }
@@ -189,7 +191,7 @@ impl Obd2 {
                 } else {
                     embassy_time::Duration::from_millis(50)
                 },
-                self.mcp2515.interrupt(),
+                self.can.interrupt(),
             )
             .await
             .is_err()

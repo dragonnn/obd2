@@ -3,7 +3,7 @@
 
 use crate::board::SpiDevice;
 use defmt::info;
-use embassy_nrf::gpio::Output;
+use embassy_nrf::gpio::{Input, Output};
 use embassy_time::{Delay, Timer};
 use mcp251xfd::{
     CiInt, ClockConfig, Config, Fifo, FifoLayout, Filter, FilterMatch, Frame, MCP251xFdAsync,
@@ -30,13 +30,19 @@ pub const LAYOUT: FifoLayout =
 pub struct Can {
     driver: MCP251xFdAsync<SpiDevice>,
     transceiver_shutdown: Output<'static>,
+    interrupt: Input<'static>,
 }
 
 impl Can {
-    pub fn new(spi: SpiDevice, transceiver_shutdown: Output<'static>) -> Self {
+    pub fn new(
+        spi: SpiDevice,
+        transceiver_shutdown: Output<'static>,
+        interrupt: Input<'static>,
+    ) -> Self {
         Self {
             driver: MCP251xFdAsync::new(spi),
             transceiver_shutdown,
+            interrupt,
         }
     }
 
@@ -86,6 +92,14 @@ impl Can {
 
     pub async fn receive(&mut self) -> Result<RxFrame, Error> {
         self.driver.receive(RX).await
+    }
+
+    pub async fn reset_rx_fifo(&mut self) -> Result<(), Error> {
+        self.driver.reset_fifo(RX).await
+    }
+
+    pub async fn interrupt(&mut self) {
+        self.interrupt.wait_for_low().await;
     }
 
     pub async fn sleep(&mut self) -> Result<(), Error> {
