@@ -112,7 +112,7 @@ pub struct CanFrame {
 }
 
 impl CanFrame {
-    pub(crate) fn as_bytes(&self) -> &[u8; 13] {
+    pub(crate) fn as_bytes(&self) -> &[u8; 12] {
         // SAFETY:
         // Frame is [repr(C)] without any padding bytes
         unsafe { &*(self as *const CanFrame as *const [u8; core::mem::size_of::<CanFrame>()]) }
