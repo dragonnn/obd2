@@ -1,3 +1,35 @@
+use crate::board::Can;
+
+pub struct Obd2 {
+    can: Can,
+}
+
+impl Obd2 {
+    pub fn new(can: Can) -> Self {
+        Self { can }
+    }
+
+    pub fn enable_obd2_pid_periods(&mut self) {
+        todo!()
+    }
+
+    pub fn disable_obd2_pid_periods(&mut self) {
+        todo!()
+    }
+
+    pub fn clear_pid_errors(&mut self) {
+        todo!()
+    }
+
+    pub async fn handle_types<P: types::pids::PidTrait>(&mut self) -> bool {
+        todo!()
+    }
+
+    pub async fn reset(&mut self) {
+        todo!()
+    }
+}
+
 #[derive(Format, Clone, Copy, PartialEq, Eq)]
 pub enum Obd2PidSets {
     IgnitionOn,
@@ -123,7 +155,7 @@ impl Obd2PidSets {
 }
 
 #[embassy_executor::task]
-pub async fn run(mut obd2: crate::board::Can) {
+pub async fn run(mut obd2: Can) {
     info!("obd2 task");
     if let Err(err) = obd2.sleep().await {
         error!("can obd2 sleep failed")
