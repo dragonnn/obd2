@@ -89,12 +89,12 @@ async fn main(spawner: Spawner) {
     spawner.spawn(car::state::run().unwrap());
     spawner.spawn(eink::state::run(eink).unwrap());
     spawner.spawn(lyra::state::run(pins.lyra_power, rpc_sender).unwrap());
+    spawner.spawn(can::obd2::run(can_obd2).unwrap());
+    spawner.spawn(can::listen::run(can_listen).unwrap());
 
     loop {
         wdg0.pet().await;
         wdg1.pet().await;
         embassy_time::Timer::after_secs(10).await;
-        can_listen.idle().await;
-        can_obd2.idle().await;
     }
 }
