@@ -17,7 +17,7 @@ impl PidTrait for Icu3Pid {
         ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, PidError> {
+    fn from_bytes(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 12 {
             return Err(PidError::FrameToShort);
         }
@@ -27,6 +27,14 @@ impl PidTrait for Icu3Pid {
             on_board_charger_wakeup_output,
         };
         Ok(ret)
+    }
+
+    fn to_bytes(&self) -> alloc::vec::Vec<u8> {
+        let mut data = [
+            0x62, 0xbc, 0x10, 0x0f, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xaa, 0xaa,
+        ];
+        data[8] = u8::from(self.on_board_charger_wakeup_output) << 4;
+        data.to_vec()
     }
 
     fn into_error() -> PidError {

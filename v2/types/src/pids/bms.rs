@@ -6,6 +6,7 @@ use crate::{
     pids::{CanFrame, PidTrait},
 };
 use embedded_can::{Frame as _, StandardId};
+use num_traits::real::Real;
 
 impl PidTrait for BmsPid {
     fn request() -> CanFrame {
@@ -16,7 +17,7 @@ impl PidTrait for BmsPid {
         ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, PidError> {
+    fn from_bytes(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 60 {
             return Err(PidError::FrameToShort);
         }
@@ -55,6 +56,29 @@ impl PidTrait for BmsPid {
             aux_dc_voltage,
             motor_electric_rpm,
         })
+    }
+
+    fn to_bytes(&self) -> alloc::vec::Vec<u8> {
+        let mut data = [
+            0x61, 0x01, 0xff, 0xff, 0xff, 0xff, 0xbd, 0x12, 0xfc, 0x16, 0xf8, 0x03, 0x00, 0x04,
+            0x0f, 0x7f, 0x20, 0x15, 0x15, 0x14, 0x15, 0x15, 0x17, 0x00, 0x17, 0xce, 0x02, 0xce,
+            0x34, 0x00, 0xff, 0x90, 0x00, 0x01, 0xf9, 0xd0, 0x00, 0x01, 0xf9, 0x93, 0x00, 0x00,
+            0xb5, 0xf8, 0x00, 0x00, 0xb1, 0x1e, 0x00, 0xc2, 0xc6, 0xea, 0x6d, 0x01, 0x8c, 0x02,
+            0x01, 0x00, 0x00, 0x03, 0xe8,
+        ];
+        data[6] = Real::round(self.hv_soc * 2.0) as u8;
+        data[12..14]
+            .copy_from_slice(&(Real::round(self.hv_battery_current * 10.0) as i16).to_be_bytes());
+        data[14..16]
+            .copy_from_slice(&(Real::round(self.hv_dc_voltage * 10.0) as u16).to_be_bytes());
+        data[16] = Real::round(self.hv_max_temp) as i8 as u8;
+        data[17] = Real::round(self.hv_min_temp) as i8 as u8;
+        data[22] = Real::round(self.hv_cell_voltage_deviation * 50.0) as u8;
+        data[25] = Real::round(self.hv_max_cell_voltage * 50.0) as u8;
+        data[27] = Real::round(self.hv_min_cell_voltage * 50.0) as u8;
+        data[31] = Real::round(self.aux_dc_voltage / 0.1) as u8;
+        data[55..57].copy_from_slice(&(Real::round(self.motor_electric_rpm) as u16).to_be_bytes());
+        data.to_vec()
     }
 
     fn into_error() -> PidError {

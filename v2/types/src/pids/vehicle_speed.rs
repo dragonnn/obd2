@@ -16,7 +16,7 @@ impl PidTrait for VehicleSpeedPid {
         ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, PidError> {
+    fn from_bytes(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 7 {
             return Err(PidError::FrameToShort);
         }
@@ -24,6 +24,10 @@ impl PidTrait for VehicleSpeedPid {
         Ok(Self {
             vehicle_speed: data[3],
         })
+    }
+
+    fn to_bytes(&self) -> alloc::vec::Vec<u8> {
+        [0x03, 0x41, 0x0d, self.vehicle_speed, 0, 0, 0].to_vec()
     }
 
     fn into_error() -> PidError {

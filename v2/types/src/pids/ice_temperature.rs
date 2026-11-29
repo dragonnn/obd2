@@ -7,6 +7,7 @@ use crate::{
 };
 use core::time::Duration;
 use embedded_can::{Frame as _, StandardId};
+use num_traits::real::Real;
 
 impl PidTrait for IceTemperaturePid {
     fn request() -> CanFrame {
@@ -17,14 +18,19 @@ impl PidTrait for IceTemperaturePid {
         ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, PidError> {
+    fn from_bytes(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 7 {
             return Err(PidError::FrameToShort);
         }
 
         Ok(Self {
-            temperature: (data[3] as i8 - 40) as f32,
+            temperature: data[3].wrapping_sub(40) as i8 as f32,
         })
+    }
+
+    fn to_bytes(&self) -> alloc::vec::Vec<u8> {
+        let temperature = (Real::round(self.temperature) as i8 as u8).wrapping_add(40);
+        [0x03, 0x41, 0x05, temperature, 0xaa, 0xaa, 0xaa].to_vec()
     }
 
     fn into_error() -> PidError {

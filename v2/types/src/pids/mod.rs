@@ -34,9 +34,16 @@ use crate::{Pid, PidError};
 
 pub trait PidTrait {
     fn request() -> CanFrame;
-    fn parse(data: &[u8]) -> Result<Self, PidError>
+    fn from_bytes(data: &[u8]) -> Result<Self, PidError>
     where
         Self: Sized;
+
+    /// Encodes a response in the layout that [`Self::from_bytes`] accepts.
+    ///
+    /// Values are rounded to the response's resolution. Bytes without a
+    /// corresponding field use fixed response defaults.
+    fn to_bytes(&self) -> alloc::vec::Vec<u8>;
+
     fn into_event(self) -> Pid;
     fn into_error() -> PidError;
     fn period() -> Option<Duration> {

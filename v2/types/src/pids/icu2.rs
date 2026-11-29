@@ -17,7 +17,7 @@ impl PidTrait for Icu2Pid {
         ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, PidError> {
+    fn from_bytes(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 12 {
             return Err(PidError::FrameToShort);
         }
@@ -58,6 +58,27 @@ impl PidTrait for Icu2Pid {
 
         //info!("Icu2Pid: {:?}", ret);
         Ok(ret)
+    }
+
+    fn to_bytes(&self) -> alloc::vec::Vec<u8> {
+        let mut data = [
+            0x62, 0xbc, 0x03, 0xfd, 0xee, 0x20, 0x00, 0x00, 0x00, 0x04, 0x00, 0xaa, 0xaa,
+        ];
+        data[7] = u8::from(self.back_door_driver_side_open)
+            | (u8::from(self.actuator_back_door_driver_side_unlock) << 1)
+            | (u8::from(self.back_door_passenger_side_open) << 2)
+            | (u8::from(self.actuator_back_door_passenger_side_unlock) << 3)
+            | (u8::from(self.front_door_passenger_side_open) << 4)
+            | (u8::from(self.front_door_driver_side_open) << 5)
+            | (u8::from(self.trunk_open) << 7);
+        data[8] = u8::from(self.engine_hood_open)
+            | (u8::from(self.driver_buckled) << 1)
+            | (u8::from(self.passenger_buckled) << 2)
+            | (u8::from(self.breaking_fluid) << 4)
+            | (u8::from(self.ignition_1_on) << 5)
+            | (u8::from(self.ignition_2_on) << 6);
+        data[9] = u8::from(self.signal_back_av) << 2;
+        data.to_vec()
     }
 
     fn into_error() -> PidError {

@@ -7,6 +7,7 @@ use crate::{
 };
 use core::time::Duration;
 use embedded_can::{Frame as _, StandardId};
+use num_traits::real::Real;
 
 impl PidTrait for Icu1Smk {
     fn request() -> CanFrame {
@@ -17,7 +18,7 @@ impl PidTrait for Icu1Smk {
         ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, PidError> {
+    fn from_bytes(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 26 {
             return Err(PidError::FrameToShort);
         }
@@ -51,6 +52,24 @@ impl PidTrait for Icu1Smk {
 
         //info!("{:?}", ret);
         Ok(ret)
+    }
+
+    fn to_bytes(&self) -> alloc::vec::Vec<u8> {
+        let mut data = [
+            0x62, 0xd0, 0x00, 0xfe, 0xff, 0x00, 0x00, 0x7f, 0xbc, 0x00, 0x00, 0xff, 0xb3, 0xff,
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xaa, 0xaa, 0xaa, 0xaa,
+        ];
+        let encode_voltage = |voltage| Real::round(voltage / 0.08) as u8;
+        data[7] = encode_voltage(self.aux_battery_voltage_power_load);
+        data[8] = encode_voltage(self.aux_battery_voltage_signal_cpu);
+        data[9] = encode_voltage(self.ground_voltage_power);
+        data[10] = encode_voltage(self.ground_voltage_ecu);
+        data[11] = encode_voltage(self.ign1_voltage);
+        data[12] = encode_voltage(self.ign2_voltage);
+        data[13] = encode_voltage(self.acc_voltage);
+        data[15] = Real::round(f32::from(self.engine_rpm) / 32.0) as u8;
+        data[16] = self.vehicle_speed;
+        data.to_vec()
     }
 
     fn into_error() -> PidError {

@@ -7,6 +7,7 @@ use crate::{
 };
 use core::time::Duration;
 use embedded_can::{Frame as _, StandardId};
+use num_traits::real::Real;
 
 impl PidTrait for AcPid {
     fn request() -> CanFrame {
@@ -17,7 +18,7 @@ impl PidTrait for AcPid {
         ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, PidError> {
+    fn from_bytes(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 36 {
             return Err(PidError::FrameToShort);
         }
@@ -61,6 +62,33 @@ impl PidTrait for AcPid {
         };
 
         Ok(ret)
+    }
+
+    fn to_bytes(&self) -> alloc::vec::Vec<u8> {
+        let mut data = [
+            0x62, 0x01, 0x00, 0x7f, 0xd0, 0x07, 0xe8, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff,
+            0xff, 0xaa, 0x12, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0xff, 0xff, 0xff, 0xff, 0x70, 0x31, 0xff, 0x01, 0xff,
+        ];
+        let encode_temperature = |temp| Real::round((temp + 40.0) * 255.0 / 127.5) as u8;
+        let encode_percent = |percent| Real::round(percent * 255.0 / 100.0) as u8;
+
+        data[8] = encode_temperature(self.vehicle_front_temp);
+        data[9] = encode_temperature(self.surround_temp);
+        data[10] = encode_temperature(self.evaporator_temp);
+        data[12] = encode_percent(self.driver_mixing_air);
+        data[13] = encode_percent(self.passenger_air_direction);
+        data[15] = encode_percent(self.passenger_mixing_air);
+        data[16] = encode_percent(self.air_direction);
+        data[18] = encode_percent(self.input);
+        data[28] = self.humidity;
+        data[29] = encode_percent(self.defrost_open);
+        data[30] = encode_temperature(self.driver_vent_temp);
+        data[31] = encode_temperature(self.driver_floor_temp);
+        data[32] = self.speed;
+        data[33] = Real::round((self.ice_cooling_temp + 48.0) * 255.0 / 191.25) as u8;
+        data[35] = u8::from(self.compressor_on);
+        data.to_vec()
     }
 
     fn into_error() -> PidError {

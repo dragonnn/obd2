@@ -16,13 +16,17 @@ impl PidTrait for IceEnginePid {
         ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, PidError> {
+    fn from_bytes(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 7 {
             return Err(PidError::FrameToShort);
         }
         Ok(Self {
             gear: data[2] as i32,
         })
+    }
+
+    fn to_bytes(&self) -> alloc::vec::Vec<u8> {
+        [0, 0, self.gear.clamp(0, 255) as u8, 0, 0, 0, 0].to_vec()
     }
 
     fn into_error() -> PidError {
