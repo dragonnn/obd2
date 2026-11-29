@@ -1,23 +1,26 @@
 use defmt::*;
-use embedded_can::{Frame as _, StandardId};
-pub use types::IcuPid;
 
+pub use crate::IcuPid;
 use crate::{
-    event::Obd2Event,
-    mcp2515::CanFrame,
-    obd2::{Obd2Error, Pid},
+    Pid, PidError,
+    pids::{CanFrame, PidTrait},
 };
+use core::time::Duration;
+use embedded_can::{Frame as _, StandardId};
 
-impl Pid for IcuPid {
+impl PidTrait for IcuPid {
     fn request() -> CanFrame {
         let can_id = unwrap!(StandardId::new(0x770));
         //unwrap!(CanFrame::new(can_id, &[0x03, 0x22, 0xbc, 0x03, 0x00, 0x00, 0x00, 0x00]))
-        unwrap!(CanFrame::new(can_id, &[0x03, 0x22, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00]))
+        unwrap!(CanFrame::new(
+            can_id,
+            &[0x03, 0x22, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00]
+        ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, Obd2Error> {
+    fn parse(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 18 {
-            return Err(Obd2Error::FrameToShort);
+            return Err(PidError::FrameToShort);
         }
 
         let bat_discharge_warning_first_event_milage =
@@ -36,15 +39,15 @@ impl Pid for IcuPid {
         Ok(ret)
     }
 
-    fn into_error() -> types::PidError {
-        types::PidError::IcuPid
+    fn into_error() -> PidError {
+        PidError::IcuPid
     }
 
-    fn into_event(self) -> Obd2Event {
-        Obd2Event::IcuPid(self)
+    fn into_event(self) -> Pid {
+        Pid::IcuPid(self)
     }
 
-    fn period() -> Option<embassy_time::Duration> {
-        Some(embassy_time::Duration::from_secs(1))
+    fn period() -> Option<Duration> {
+        Some(Duration::from_secs(1))
     }
 }

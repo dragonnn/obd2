@@ -1,23 +1,25 @@
 use defmt::*;
-use embassy_time::Duration;
-use embedded_can::{Frame as _, StandardId};
-pub use types::OnBoardChargerPid;
 
+pub use crate::OnBoardChargerPid;
 use crate::{
-    event::{Obd2Error as PidError, Obd2Event},
-    mcp2515::CanFrame,
-    obd2::{Obd2Error, Pid},
+    Pid, PidError,
+    pids::{CanFrame, PidTrait},
 };
+use core::time::Duration;
+use embedded_can::{Frame as _, StandardId};
 
-impl Pid for OnBoardChargerPid {
+impl PidTrait for OnBoardChargerPid {
     fn request() -> CanFrame {
         let can_id = unwrap!(StandardId::new(0x7e5));
-        unwrap!(CanFrame::new(can_id, &[0x02, 0x21, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]))
+        unwrap!(CanFrame::new(
+            can_id,
+            &[0x02, 0x21, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]
+        ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, Obd2Error> {
+    fn parse(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 54 {
-            return Err(Obd2Error::FrameToShort);
+            return Err(PidError::FrameToShort);
         }
 
         let ac_input_voltage_instant = data[6] as f32 * 2.56 + data[7] as f32 / 100.0;
@@ -59,12 +61,12 @@ impl Pid for OnBoardChargerPid {
         Ok(ret)
     }
 
-    fn into_event(self) -> Obd2Event {
-        Obd2Event::OnBoardChargerPid(self)
+    fn into_error() -> PidError {
+        PidError::OnBoardChargerPid
     }
 
-    fn into_error() -> types::PidError {
-        types::PidError::OnBoardChargerPid
+    fn into_event(self) -> Pid {
+        Pid::OnBoardChargerPid(self)
     }
 
     fn period() -> Option<Duration> {

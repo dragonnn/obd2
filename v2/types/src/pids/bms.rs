@@ -1,22 +1,24 @@
 use defmt::*;
-use embedded_can::{Frame as _, StandardId};
-pub use types::BmsPid;
 
+pub use crate::BmsPid;
 use crate::{
-    event::Obd2Event,
-    mcp2515::CanFrame,
-    obd2::{Obd2Error, Pid},
+    Pid, PidError,
+    pids::{CanFrame, PidTrait},
 };
+use embedded_can::{Frame as _, StandardId};
 
-impl Pid for BmsPid {
+impl PidTrait for BmsPid {
     fn request() -> CanFrame {
         let can_id = unwrap!(StandardId::new(0x7e4));
-        unwrap!(CanFrame::new(can_id, &[0x02, 0x21, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]))
+        unwrap!(CanFrame::new(
+            can_id,
+            &[0x02, 0x21, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00]
+        ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, Obd2Error> {
+    fn parse(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 60 {
-            return Err(Obd2Error::FrameToShort);
+            return Err(PidError::FrameToShort);
         }
         let hv_max_temp = data[16] as i8 as f32; //14
         let hv_min_temp = data[17] as i8 as f32;
@@ -55,11 +57,11 @@ impl Pid for BmsPid {
         })
     }
 
-    fn into_error() -> types::PidError {
-        types::PidError::BmsPid
+    fn into_error() -> PidError {
+        PidError::BmsPid
     }
 
-    fn into_event(self) -> Obd2Event {
-        Obd2Event::BmsPid(self)
+    fn into_event(self) -> Pid {
+        Pid::BmsPid(self)
     }
 }

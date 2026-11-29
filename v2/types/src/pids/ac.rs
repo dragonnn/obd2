@@ -2,8 +2,8 @@ use defmt::*;
 
 pub use crate::AcPid;
 use crate::{
-    pids::{CanFrame, PidTrait},
     Pid, PidError,
+    pids::{CanFrame, PidTrait},
 };
 use core::time::Duration;
 use embedded_can::{Frame as _, StandardId};
@@ -63,8 +63,8 @@ impl PidTrait for AcPid {
         Ok(ret)
     }
 
-    fn into_error() -> crate::PidError {
-        crate::PidError::AcPid
+    fn into_error() -> PidError {
+        PidError::AcPid
     }
 
     fn into_event(self) -> Pid {

@@ -1,22 +1,25 @@
 use defmt::*;
-use embedded_can::{Frame as _, StandardId};
-pub use types::Icu2Pid;
 
+pub use crate::Icu2Pid;
 use crate::{
-    event::Obd2Event,
-    mcp2515::CanFrame,
-    obd2::{Obd2Error, Pid},
+    Pid, PidError,
+    pids::{CanFrame, PidTrait},
 };
+use core::time::Duration;
+use embedded_can::{Frame as _, StandardId};
 
-impl Pid for Icu2Pid {
+impl PidTrait for Icu2Pid {
     fn request() -> CanFrame {
         let can_id = unwrap!(StandardId::new(0x770));
-        unwrap!(CanFrame::new(can_id, &[0x03, 0x22, 0xbc, 0x03, 0x00, 0x00, 0x00, 0x00]))
+        unwrap!(CanFrame::new(
+            can_id,
+            &[0x03, 0x22, 0xbc, 0x03, 0x00, 0x00, 0x00, 0x00]
+        ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, Obd2Error> {
+    fn parse(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 12 {
-            return Err(Obd2Error::FrameToShort);
+            return Err(PidError::FrameToShort);
         }
 
         let back_door_driver_side_open = data[7] & 0b00000001 != 0;
@@ -57,15 +60,15 @@ impl Pid for Icu2Pid {
         Ok(ret)
     }
 
-    fn into_error() -> types::PidError {
-        types::PidError::Icu2Pid
+    fn into_error() -> PidError {
+        PidError::Icu2Pid
     }
 
-    fn into_event(self) -> Obd2Event {
-        Obd2Event::Icu2Pid(self)
+    fn into_event(self) -> Pid {
+        Pid::Icu2Pid(self)
     }
 
-    fn period() -> Option<embassy_time::Duration> {
-        Some(embassy_time::Duration::from_secs(1))
+    fn period() -> Option<Duration> {
+        Some(Duration::from_secs(1))
     }
 }

@@ -1,22 +1,25 @@
 use defmt::*;
-use embedded_can::{Frame as _, StandardId};
-pub use types::Icu1Smk;
 
+pub use crate::Icu1Smk;
 use crate::{
-    event::Obd2Event,
-    mcp2515::CanFrame,
-    obd2::{Obd2Error, Pid},
+    Pid, PidError,
+    pids::{CanFrame, PidTrait},
 };
+use core::time::Duration;
+use embedded_can::{Frame as _, StandardId};
 
-impl Pid for Icu1Smk {
+impl PidTrait for Icu1Smk {
     fn request() -> CanFrame {
         let can_id = unwrap!(StandardId::new(0x7a0));
-        unwrap!(CanFrame::new(can_id, &[0x03, 0x22, 0xd0, 0x06, 0x00, 0x00, 0x00, 0x00]))
+        unwrap!(CanFrame::new(
+            can_id,
+            &[0x03, 0x22, 0xd0, 0x06, 0x00, 0x00, 0x00, 0x00]
+        ))
     }
 
-    fn parse(data: &[u8]) -> Result<Self, Obd2Error> {
+    fn parse(data: &[u8]) -> Result<Self, PidError> {
         if data.len() < 26 {
-            return Err(Obd2Error::FrameToShort);
+            return Err(PidError::FrameToShort);
         }
 
         fn u8_to_voltage(v: u8) -> f32 {
@@ -50,15 +53,15 @@ impl Pid for Icu1Smk {
         Ok(ret)
     }
 
-    fn into_error() -> types::PidError {
-        types::PidError::Icu1Smk
+    fn into_error() -> PidError {
+        PidError::Icu1Smk
     }
 
-    fn into_event(self) -> Obd2Event {
-        Obd2Event::Icu1Smk(self)
+    fn into_event(self) -> Pid {
+        Pid::Icu1Smk(self)
     }
 
-    fn period() -> Option<embassy_time::Duration> {
-        Some(embassy_time::Duration::from_secs(5))
+    fn period() -> Option<Duration> {
+        Some(Duration::from_secs(5))
     }
 }

@@ -269,6 +269,7 @@ pub enum PidError {
     IceEnginePid,
     TransaxlePid,
     OnBoardChargerPid,
+    FrameToShort,
 }
 
 impl core::hash::Hash for Pid {
