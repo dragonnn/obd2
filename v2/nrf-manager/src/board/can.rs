@@ -98,6 +98,11 @@ impl Can {
         self.driver.reset_fifo(RX).await
     }
 
+    /// Abort pending transmissions and reset the configured TX FIFO.
+    pub async fn reset_tx_fifo(&mut self) -> Result<(), Error> {
+        self.driver.reset_tx_fifo(TX, &mut Delay).await
+    }
+
     pub async fn interrupt(&mut self) {
         self.interrupt.wait_for_low().await;
     }

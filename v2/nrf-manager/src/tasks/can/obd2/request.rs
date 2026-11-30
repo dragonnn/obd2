@@ -8,6 +8,7 @@ use crate::tasks::can::obd2::Obd2Error;
 impl super::Obd2 {
     pub(super) async fn request<'a>(&'a mut self, request: &CanFrame) -> Result<&'a [u8], super::Obd2Error> {
         self.can.reset_rx_fifo().await?;
+        self.can.reset_tx_fifo().await?;
         let flow_control = unwrap!(Frame::new(request.id(), &[0x30, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00]));
         let request = unwrap!(if request.is_remote_frame() {
             Frame::new_remote(request.id(), request.dlc())

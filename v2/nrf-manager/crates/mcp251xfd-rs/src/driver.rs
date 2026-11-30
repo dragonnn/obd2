@@ -1084,6 +1084,35 @@ impl<SPI: SpiDevice> MCP251xFd<SPI> {
             .await
     }
 
+    /// Discards queued frames in a configured TX FIFO and waits for reset.
+    /// A frame already on the bus can finish before the reset takes effect.
+    pub async fn reset_tx_fifo<D: DelayNs>(&mut self, fifo: Fifo, delay: &mut D) -> Result<(), Error<SPI::Error>> {
+        if self.fifo_config(fifo).await?.txreq() {
+            // FRM §4.10 and §4.14: clear TXREQ and wait for abort or completion
+            // before asserting FRESET. Only write the FIFO control byte.
+            self.bus.write_sfr8(addr::fifo_con(fifo) + 1, 0).await?;
+            self.wait_for_fifo_bit_clear(fifo, CiFifoCon::txreq, delay).await?;
+        }
+
+        self.reset_fifo(fifo).await?;
+        self.wait_for_fifo_bit_clear(fifo, CiFifoCon::freset, delay).await
+    }
+
+    async fn wait_for_fifo_bit_clear<D: DelayNs>(
+        &mut self,
+        fifo: Fifo,
+        is_set: impl Fn(CiFifoCon) -> bool,
+        delay: &mut D,
+    ) -> Result<(), Error<SPI::Error>> {
+        for _ in 0..80 {
+            if !is_set(self.fifo_config(fifo).await?) {
+                return Ok(());
+            }
+            delay.delay_us(100).await;
+        }
+        Err(Error::TxFifoResetTimeout)
+    }
+
     /// Reads the global interrupt flags (and enable bits).
     pub async fn interrupt_flags(&mut self) -> Result<CiInt, Error<SPI::Error>> {
         Ok(CiInt(self.bus.read_sfr32(addr::C1INT).await?))

@@ -828,6 +828,36 @@ fn reset_fifo_addresses_the_right_fifo() {
 }
 
 #[test]
+fn reset_tx_fifo_waits_for_abort_and_reset_to_complete() {
+    let mut expectations = r32(0x05C, 0x0280); // TXREQ | TXEN
+    expectations.extend(w8(0x05D, 0)); // Request abort by clearing TXREQ.
+    expectations.extend(r32(0x05C, 0x0280));
+    expectations.extend(r32(0x05C, 0x0080)); // TXREQ cleared.
+    expectations.extend(w8(0x05D, 0x04)); // FRESET
+    expectations.extend(r32(0x05C, 0x0480));
+    expectations.extend(r32(0x05C, 0x0080)); // FRESET cleared.
+    let mut spi = Mock::new(&expectations);
+    let mut can = MCP251xFd::new(&mut spi);
+
+    can.reset_tx_fifo(Fifo::F1, &mut NoopDelay).unwrap();
+    spi.done();
+}
+
+#[test]
+fn reset_tx_fifo_times_out_when_abort_does_not_complete() {
+    let mut expectations = r32(0x05C, 0x0280); // TXREQ | TXEN
+    expectations.extend(w8(0x05D, 0));
+    for _ in 0..80 {
+        expectations.extend(r32(0x05C, 0x0280));
+    }
+    let mut spi = Mock::new(&expectations);
+    let mut can = MCP251xFd::new(&mut spi);
+
+    assert_eq!(can.reset_tx_fifo(Fifo::F1, &mut NoopDelay), Err(Error::TxFifoResetTimeout));
+    spi.done();
+}
+
+#[test]
 fn transmit_batch_queues_every_frame_and_counts_them() {
     let frame = Frame::new(StandardId::new(0x123).unwrap(), &[1, 2, 3, 4]).unwrap();
     let body = [

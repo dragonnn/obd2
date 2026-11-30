@@ -30,6 +30,8 @@ pub enum Error<E> {
     NotInConfigMode,
     /// The target TX FIFO has no free slot. Retry after a slot frees up.
     TxFifoFull,
+    /// The TX FIFO failed to finish aborting or resetting within the timeout.
+    TxFifoResetTimeout,
     /// The RX FIFO holds no message.
     RxFifoEmpty,
     /// A configuration value is out of range.
@@ -66,6 +68,7 @@ impl<E: core::fmt::Debug> core::fmt::Display for Error<E> {
             Error::ModeChangeTimeout => f.write_str("operation mode change timed out"),
             Error::NotInConfigMode => f.write_str("chip is not in Configuration mode"),
             Error::TxFifoFull => f.write_str("TX FIFO is full"),
+            Error::TxFifoResetTimeout => f.write_str("TX FIFO reset timed out"),
             Error::RxFifoEmpty => f.write_str("RX FIFO is empty"),
             Error::InvalidConfig(ConfigError::NominalBitTiming) => {
                 f.write_str("invalid nominal bit timing")
