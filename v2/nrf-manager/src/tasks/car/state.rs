@@ -1,5 +1,4 @@
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use hsmc::statechart;
 
 use crate::prelude::*;
@@ -12,6 +11,7 @@ pub enum CarEvent {
 
 pub struct CarContext {
     lyra_event_sender: LyraSender,
+    obd2_event_sender: Obd2Sender,
 }
 
 statechart! {
@@ -21,39 +21,41 @@ statechart! {
         default(AwaitIgnition);
 
         state AwaitIgnition {
-            on(IgnitionOff) => Shutdown;
-            on(IgnitionOn) => Driving;
+            on(IgnitionOff) => IgnitionOff;
+            on(IgnitionOn) => IgnitionOn;
         }
 
-        state Shutdown {
+        state IgnitionOff {
             entry: on_enter;
-            on(IgnitionOn) => Driving;
+            on(IgnitionOn) => IgnitionOn;
         }
 
-        state Driving {
+        state IgnitionOn {
             entry: on_enter;
-            on(IgnitionOff) => Shutdown;
+            on(IgnitionOff) => IgnitionOff;
         }
     }
 }
 
-impl CarShutdownActions for CarActionContext<'_> {
+impl CarIgnitionOffActions for CarActionContext<'_> {
     async fn on_enter(&mut self) {
         // In a real firmware this might `radio.start_rx().await` or
         // `display.flush().await` — actions are `async fn` under the
         // embassy feature so peripheral calls can run inline.
         info!("idle on_enter_listening");
         self.lyra_event_sender.send(LyraEvent::PowerOff).await.ok();
+        self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOff)).await.ok();
     }
 }
 
-impl CarDrivingActions for CarActionContext<'_> {
+impl CarIgnitionOnActions for CarActionContext<'_> {
     async fn on_enter(&mut self) {
         // In a real firmware this might `radio.start_rx().await` or
         // `display.flush().await` — actions are `async fn` under the
         // embassy feature so peripheral calls can run inline.
         info!("idle on_enter_listening");
         self.lyra_event_sender.send(LyraEvent::PowerOn).await.ok();
+        self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn)).await.ok();
     }
 }
 
@@ -68,9 +70,7 @@ pub fn sender() -> CarSender {
 #[embassy_executor::task]
 pub async fn run() {
     info!("state task");
-    let ctx = CarContext {
-        lyra_event_sender: lyra_event_sender(),
-    };
+    let ctx = CarContext { lyra_event_sender: lyra_event_sender(), obd2_event_sender: obd2_event_sender() };
     let mut machine = Car::new(ctx, &EVENT_CHAN);
     machine.run().await.unwrap();
     // `into_context()` still works after Embassy run exits cleanly.

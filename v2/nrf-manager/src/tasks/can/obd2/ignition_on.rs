@@ -7,55 +7,55 @@ impl super::Obd2StateIgnitionOnActions for super::Obd2StateActionContext<'_> {
         let mut all_ok = true;
         let mut any_ok = false;
 
-        let ret = self.obd2.handle_types::<types::BmsPid>().await;
+        let ret = self.obd2.handle_type::<types::BmsPid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::TransaxlePid>().await;
+        let ret = self.obd2.handle_type::<types::TransaxlePid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::IceTemperaturePid>().await;
+        let ret = self.obd2.handle_type::<types::IceTemperaturePid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::IceFuelRatePid>().await;
+        let ret = self.obd2.handle_type::<types::IceFuelRatePid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::VehicleSpeedPid>().await;
+        let ret = self.obd2.handle_type::<types::VehicleSpeedPid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::HybridDcDcPid>().await;
+        let ret = self.obd2.handle_type::<types::HybridDcDcPid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::IcuPid>().await;
+        let ret = self.obd2.handle_type::<types::IcuPid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::Icu2Pid>().await;
+        let ret = self.obd2.handle_type::<types::Icu2Pid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::Icu3Pid>().await;
+        let ret = self.obd2.handle_type::<types::Icu3Pid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::IceEnginePid>().await;
+        let ret = self.obd2.handle_type::<types::IceEnginePid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::OnBoardChargerPid>().await;
+        let ret = self.obd2.handle_type::<types::OnBoardChargerPid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::Icu1Smk>().await;
+        let ret = self.obd2.handle_type::<types::Icu1Smk>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 
-        let ret = self.obd2.handle_types::<types::AcPid>().await;
+        let ret = self.obd2.handle_type::<types::AcPid>().await;
         all_ok = ret && all_ok;
         any_ok = ret || any_ok;
 

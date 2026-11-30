@@ -7,12 +7,12 @@ impl super::Obd2StateIgnitionOffActions for super::Obd2StateActionContext<'_> {
         self.obd2.clear_pid_errors();
 
         let mut ret = true;
-        ret = self.obd2.handle_types::<types::IcuPid>().await && ret;
-        ret = self.obd2.handle_types::<types::Icu2Pid>().await && ret;
-        ret = self.obd2.handle_types::<types::Icu3Pid>().await && ret;
-        ret = self.obd2.handle_types::<types::Icu1Smk>().await && ret;
+        ret = self.obd2.handle_type::<types::IcuPid>().await && ret;
+        ret = self.obd2.handle_type::<types::Icu2Pid>().await && ret;
+        ret = self.obd2.handle_type::<types::Icu3Pid>().await && ret;
+        ret = self.obd2.handle_type::<types::Icu1Smk>().await && ret;
         //ignore obc charger error in ignition off
-        self.obd2.handle_types::<types::OnBoardChargerPid>().await;
+        self.obd2.handle_type::<types::OnBoardChargerPid>().await;
 
         info!("ignition off result: {:?}", ret);
     }

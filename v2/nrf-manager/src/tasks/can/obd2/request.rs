@@ -6,12 +6,9 @@ use types::pids::CanFrame;
 use crate::tasks::can::obd2::Obd2Error;
 
 impl super::Obd2 {
-    async fn request<'a>(&'a mut self, request: &CanFrame) -> Result<&'a [u8], super::Obd2Error> {
+    pub(super) async fn request<'a>(&'a mut self, request: &CanFrame) -> Result<&'a [u8], super::Obd2Error> {
         self.can.reset_rx_fifo().await?;
-        let flow_control = unwrap!(Frame::new(
-            request.id(),
-            &[0x30, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00]
-        ));
+        let flow_control = unwrap!(Frame::new(request.id(), &[0x30, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00]));
         let request = unwrap!(if request.is_remote_frame() {
             Frame::new_remote(request.id(), request.dlc())
         } else {
@@ -77,8 +74,7 @@ impl super::Obd2 {
                     }
                     0x10 => {
                         self.obd2_message_buffer.clear();
-                        obd2_message_length =
-                            Some(((data[0] & 0x0F) as usize) << 8 | data[1] as usize);
+                        obd2_message_length = Some(((data[0] & 0x0F) as usize) << 8 | data[1] as usize);
                         //internal_debug!("first frame {:x?}", data);
                         self.can.transmit(&flow_control).await?;
 
@@ -97,9 +93,7 @@ impl super::Obd2 {
                         if let Some(obd2_message_length) = obd2_message_length {
                             let new_obd2_message_id = data[0] & 0x0F;
                             if new_obd2_message_id == obd2_message_id + 1 {
-                                unwrap!(
-                                    self.obd2_message_buffer.extend_from_slice(&data[1..]).ok()
-                                );
+                                unwrap!(self.obd2_message_buffer.extend_from_slice(&data[1..]).ok());
                                 //unwrap!(self.obd2_message_buffer.extend_from_slice(&data));
                                 if self.obd2_message_buffer.len() >= obd2_message_length {
                                     //self.obd2_message_buffer.truncate(obd2_message_length);
@@ -110,10 +104,7 @@ impl super::Obd2 {
                                 got_any_valid_frame = true;
                                 obd2_message_id = new_obd2_message_id;
                             } else {
-                                error!(
-                                    "consecutive frame id mismatch: {} != {}",
-                                    new_obd2_message_id, obd2_message_id
-                                );
+                                error!("consecutive frame id mismatch: {} != {}", new_obd2_message_id, obd2_message_id);
                             }
                         } else {
                             error!("no first frame");

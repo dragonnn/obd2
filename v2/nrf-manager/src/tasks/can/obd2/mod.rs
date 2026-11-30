@@ -1,24 +1,22 @@
-use core::any::TypeId;
+use core::{alloc, any::TypeId};
 
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
-use embassy_time::Instant;
-use embassy_time::Timer;
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_time::{Instant, Timer, with_timeout};
 use embedded_can::{Frame as _, Id};
 use heapless::index_map::{Entry, FnvIndexMap};
-use hsmc::Duration;
-use hsmc::statechart;
+use hsmc::{Duration, statechart};
 use mcp251xfd::{Frame, ReceivedFrame};
-use types::pids::CanFrame;
+use types::{PidError, pids::CanFrame};
 
 mod charging;
 mod ignition_off;
 mod ignition_on;
 mod request;
 
-use crate::prelude::*;
-
-use crate::board::{Can, CanError};
+use crate::{
+    board::{Can, CanError},
+    prelude::*,
+};
 
 pub struct Obd2 {
     can: Can,
@@ -30,6 +28,7 @@ pub struct Obd2 {
     obd2_pid_periods_disable: bool,
 }
 
+#[derive(Debug, Format)]
 pub enum Obd2Error {
     Can(CanError),
     Parse,
@@ -40,6 +39,12 @@ pub enum Obd2Error {
 impl From<CanError> for Obd2Error {
     fn from(error: CanError) -> Self {
         Self::Can(error)
+    }
+}
+
+impl From<PidError> for Obd2Error {
+    fn from(error: PidError) -> Self {
+        Self::Parse
     }
 }
 
@@ -76,8 +81,65 @@ impl Obd2 {
         self.obd2_pid_errors_periods.clear();
     }
 
-    pub async fn handle_types<P: types::pids::PidTrait>(&mut self) -> bool {
-        todo!()
+    pub async fn request_type<P: types::pids::PidTrait>(&mut self) -> Result<P, Obd2Error> {
+        let request = P::request();
+
+        let obd2_data = self.request(&request).await?;
+
+        let pid = P::from_bytes(&obd2_data)?;
+        Ok(pid)
+    }
+
+    pub async fn handle_type<P: types::pids::PidTrait>(&mut self) -> bool {
+        if !self.obd2_pid_errors.is_empty() && self.obd2_pid_errors.iter().all(|(_, errors)| *errors >= 10) {
+            warn!("too many errors, clearing errors");
+            self.obd2_pid_errors.clear();
+        }
+
+        let type_id = TypeId::of::<P>();
+        if let Some(period) = P::period() {
+            if !self.obd2_pid_periods_disable {
+                if let Some(last_time) = self.obd2_pid_periods.get(&type_id).map(|time| *time) {
+                    if (embassy_time::Instant::now() - last_time).into() < period {
+                        return true;
+                    }
+                }
+                self.obd2_pid_periods.insert(type_id, Instant::now()).ok();
+            }
+        }
+        let mut errors = self.obd2_pid_errors.get(&type_id).map(|errors| *errors).unwrap_or(0);
+        let mut ret = false;
+        if errors < 10 {
+            match with_timeout(P::timeout(), self.request_type::<P>()).await {
+                Ok(Ok(pid_result)) => {
+                    let pid_result = pid_result.into_event();
+
+                    embassy_time::Timer::after(embassy_time::Duration::from_millis(25)).await;
+                    errors = 0;
+                    ret = true;
+                }
+                Ok(Err(e)) => {
+                    error!("error requesting pid: {}", e);
+                    errors += 1;
+                }
+                Err(_) => {
+                    error!("timeout requesting pid");
+                    errors += 1;
+                }
+            }
+        } else {
+            ret = true;
+            let last_time =
+                self.obd2_pid_errors_periods.get(&type_id).map(|time| *time).unwrap_or(Instant::from_millis(0));
+            if last_time.elapsed() > P::errors_timeout() {
+                error!("last error was more then 5*60s ago, clearing errors");
+                errors = 0;
+            }
+            self.obd2_pid_errors_periods.insert(type_id, Instant::now()).ok();
+        }
+
+        self.obd2_pid_errors.insert(type_id, errors).ok();
+        return ret;
     }
 
     pub async fn reset(&mut self) {
@@ -168,9 +230,7 @@ pub async fn run(mut obd2: Can) {
     Timer::after_millis(100).await;
 
     info!("obd2 task");
-    let ctx = Obd2Context {
-        obd2: Obd2::new(obd2),
-    };
+    let ctx = Obd2Context { obd2: Obd2::new(obd2) };
     let mut machine = Obd2State::new(ctx, &EVENT_CHAN);
     machine.run().await.unwrap();
     // `into_context()` still works after Embassy run exits cleanly.
