@@ -3,16 +3,14 @@ use serde::Serialize;
 
 use std::collections::BTreeMap;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Config {
     pub configs: BTreeMap<String, Vec<Request>>,
 }
 
 impl Config {
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
-        let mut ret = Config {
-            configs: BTreeMap::new(),
-        };
+        let mut ret = Config::default();
 
         for entry in std::fs::read_dir("configs")? {
             let entry = entry?;
@@ -75,7 +73,6 @@ pub struct ConsecutiveResponse {
 impl ConsecutiveResponse {
     pub fn into_raw_responses(&self) -> Vec<RawResponse> {
         let message = &self.message;
-        info!("self.message.len(): {}", self.message.len());
         let message_len = message.len();
 
         let mut ret = Vec::new();
@@ -90,8 +87,6 @@ impl ConsecutiveResponse {
             message: first_frame.to_vec(),
         });
 
-        info!("First frame: {:x?}", first_frame);
-
         for (chunk_nr, chunk) in message[6..].chunks(7).enumerate() {
             let mut message = Vec::with_capacity(chunk.len() + 1);
             message.push(0x20 | ((chunk_nr + 1) as u8 & 0x0F));
@@ -105,7 +100,6 @@ impl ConsecutiveResponse {
             });
         }
 
-        info!("Consecutive frames: {:x?}", ret);
         ret
     }
 }

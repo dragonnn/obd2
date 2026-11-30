@@ -92,11 +92,13 @@ pub struct BmsPid {
 }
 
 #[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct HybridDcDcPid {
     pub gear: i32,
 }
 
 #[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct IceEnginePid {
     pub gear: i32,
 }
@@ -116,6 +118,7 @@ pub struct IceTemperaturePid {
 }
 
 #[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct IcuPid {
     pub bat_discharge_warning_first_event_milage: f32,
     pub bat_discharge_warning_first_event_soc: u8,
@@ -124,6 +127,7 @@ pub struct IcuPid {
 }
 
 #[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct Icu2Pid {
     pub back_door_driver_side_open: bool,
     pub actuator_back_door_driver_side_unlock: bool,
@@ -153,11 +157,13 @@ impl Icu2Pid {
 }
 
 #[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct Icu3Pid {
     pub on_board_charger_wakeup_output: bool,
 }
 
 #[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct Icu1Smk {
     pub aux_battery_voltage_power_load: f32,
     pub aux_battery_voltage_signal_cpu: f32,
