@@ -69,16 +69,21 @@ fn show_pid(ui: &mut egui::Ui, pid: &mut PidEntry) {
 
 fn pid_frame(ui: &egui::Ui, last_requested: Option<&RequestTime>) -> egui::Frame {
     let frame = egui::Frame::group(ui.style());
-    let Some(remaining) = last_requested
-        .and_then(|last| REQUEST_HIGHLIGHT_DURATION.checked_sub(last.instant.elapsed()))
-    else {
+    let Some(last) = last_requested else {
+        return frame;
+    };
+    let Some(remaining) = REQUEST_HIGHLIGHT_DURATION.checked_sub(last.instant.elapsed()) else {
         return frame;
     };
 
     ui.ctx()
         .request_repaint_after(Duration::from_millis(33).min(remaining));
     let intensity = remaining.as_secs_f32() / REQUEST_HIGHLIGHT_DURATION.as_secs_f32();
-    let accent = ui.visuals().hyperlink_color;
+    let accent = if last.response_enabled {
+        ui.visuals().hyperlink_color
+    } else {
+        ui.visuals().error_fg_color
+    };
     let border = frame.stroke.color.lerp_to_gamma(accent, intensity);
     frame
         .fill(accent.gamma_multiply(0.22 * intensity))

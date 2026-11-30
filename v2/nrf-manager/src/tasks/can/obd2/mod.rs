@@ -145,7 +145,10 @@ impl Obd2 {
     }
 
     pub async fn reset(&mut self) {
-        self.can.init().await.ok();
+        match self.can.init().await {
+            Ok(_) => self.wake().await,
+            Err(err) => error!("obd2 can reinitialization failed: {}", err),
+        }
     }
 
     pub async fn sleep(&mut self) {
@@ -156,7 +159,7 @@ impl Obd2 {
 
     pub async fn wake(&mut self) {
         if let Err(err) = self.can.wake().await {
-            error!("obd2 can sleep failed");
+            error!("obd2 can wake failed: {}", err);
         }
     }
 }

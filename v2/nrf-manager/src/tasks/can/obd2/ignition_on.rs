@@ -1,5 +1,6 @@
 impl super::Obd2StateIgnitionOnActions for super::Obd2StateActionContext<'_> {
     async fn on_enter(&mut self) {
+        info!("obd2 ignition on enter");
         self.obd2.wake().await;
         self.obd2.enable_obd2_pid_periods();
     }

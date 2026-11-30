@@ -187,7 +187,7 @@ mod tests {
             .flatten()
             .find(|pid| pid.matches(0x7df, &request))
             .unwrap();
-        assert!(speed.last_requested.take().is_some());
+        assert!(speed.last_requested.take().unwrap().response_enabled);
         speed.enabled = false;
         assert!(responses_for(&mut pids, &config, 0x7df, &request)
             .unwrap()
@@ -197,13 +197,15 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        assert!(pids
+        let last_request = pids
             .iter()
             .flatten()
             .find(|pid| pid.matches(0x7df, &request))
             .unwrap()
             .last_requested
-            .is_some());
+            .as_ref()
+            .unwrap();
+        assert!(!last_request.response_enabled);
     }
 
     #[test]

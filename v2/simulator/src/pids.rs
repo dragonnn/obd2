@@ -19,6 +19,7 @@ enum Framing {
 pub struct RequestTime {
     pub local: DateTime<Local>,
     pub instant: Instant,
+    pub response_enabled: bool,
 }
 
 pub struct PidEntry {
@@ -82,6 +83,7 @@ impl PidEntry {
         self.last_requested = Some(RequestTime {
             local: Local::now(),
             instant: Instant::now(),
+            response_enabled: self.enabled,
         });
         if !self.enabled {
             return Vec::new();

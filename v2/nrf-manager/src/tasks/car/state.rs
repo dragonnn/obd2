@@ -42,7 +42,7 @@ impl CarIgnitionOffActions for CarActionContext<'_> {
         // In a real firmware this might `radio.start_rx().await` or
         // `display.flush().await` — actions are `async fn` under the
         // embassy feature so peripheral calls can run inline.
-        info!("idle on_enter_listening");
+        info!("ignition off enter");
         self.lyra_event_sender.send(LyraEvent::PowerOff).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOff)).await.ok();
     }
@@ -53,7 +53,7 @@ impl CarIgnitionOnActions for CarActionContext<'_> {
         // In a real firmware this might `radio.start_rx().await` or
         // `display.flush().await` — actions are `async fn` under the
         // embassy feature so peripheral calls can run inline.
-        info!("idle on_enter_listening");
+        info!("ignition on enter");
         self.lyra_event_sender.send(LyraEvent::PowerOn).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn)).await.ok();
     }
