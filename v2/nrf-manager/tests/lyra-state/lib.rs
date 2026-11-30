@@ -17,7 +17,7 @@ mod prelude {
 #[cfg(test)]
 mod car {
     pub mod state {
-        include!("../../src/car/state.rs");
+        include!("../../src/tasks/car/state.rs");
 
         pub(crate) fn new_local(lyra_event_sender: LyraSender) -> Car {
             Car::new_local(CarContext { lyra_event_sender })
@@ -95,7 +95,7 @@ pub mod lyra {
     pub mod state {
         include!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../src/lyra/state.rs"
+            "/../../src/tasks/lyra/state.rs"
         ));
 
         #[cfg(test)]

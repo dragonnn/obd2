@@ -3,7 +3,7 @@ use mcp251xfd::ReceivedFrame;
 use nrf_manager::board::CanError;
 use types::pids::CanFrame;
 
-use crate::can::obd2::Obd2Error;
+use crate::tasks::can::obd2::Obd2Error;
 
 impl super::Obd2 {
     async fn request<'a>(&'a mut self, request: &CanFrame) -> Result<&'a [u8], super::Obd2Error> {

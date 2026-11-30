@@ -17,14 +17,10 @@ use ieee802154::mac::FrameSerDesContext;
 use nrf_manager::board;
 use {defmt_rtt as _, panic_probe as _};
 
-mod state;
+use crate::tasks::{can, car, eink, lyra};
 
-mod car;
-mod lyra;
-
-mod can;
-mod eink;
 mod prelude;
+mod tasks;
 
 pub struct Wdg(WatchdogHandle);
 
