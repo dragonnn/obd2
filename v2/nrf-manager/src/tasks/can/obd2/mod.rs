@@ -90,7 +90,7 @@ impl Obd2 {
         Ok(pid)
     }
 
-    pub async fn handle_type<P: types::pids::PidTrait>(&mut self) -> bool {
+    pub async fn handle_type<P: types::pids::PidTrait + 'static>(&mut self) -> bool {
         if !self.obd2_pid_errors.is_empty() && self.obd2_pid_errors.iter().all(|(_, errors)| *errors >= 10) {
             warn!("too many errors, clearing errors");
             self.obd2_pid_errors.clear();
@@ -100,7 +100,7 @@ impl Obd2 {
         if let Some(period) = P::period() {
             if !self.obd2_pid_periods_disable {
                 if let Some(last_time) = self.obd2_pid_periods.get(&type_id).map(|time| *time) {
-                    if (embassy_time::Instant::now() - last_time).into() < period {
+                    if Duration::from(last_time.elapsed()) < period {
                         return true;
                     }
                 }
@@ -110,7 +110,8 @@ impl Obd2 {
         let mut errors = self.obd2_pid_errors.get(&type_id).map(|errors| *errors).unwrap_or(0);
         let mut ret = false;
         if errors < 10 {
-            match with_timeout(P::timeout(), self.request_type::<P>()).await {
+            let timeout = embassy_time::Duration::try_from(P::timeout()).expect("PID timeout is too large");
+            match with_timeout(timeout, self.request_type::<P>()).await {
                 Ok(Ok(pid_result)) => {
                     let pid_result = pid_result.into_event();
 
@@ -131,7 +132,7 @@ impl Obd2 {
             ret = true;
             let last_time =
                 self.obd2_pid_errors_periods.get(&type_id).map(|time| *time).unwrap_or(Instant::from_millis(0));
-            if last_time.elapsed() > P::errors_timeout() {
+            if Duration::from(last_time.elapsed()) > P::errors_timeout() {
                 error!("last error was more then 5*60s ago, clearing errors");
                 errors = 0;
             }

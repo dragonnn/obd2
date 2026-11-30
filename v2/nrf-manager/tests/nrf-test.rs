@@ -31,14 +31,14 @@ mod tests {
 
     #[test]
     async fn board() {
-        let _board = nrf_manager::board::setup().await;
+        let _board = nrf_manager::board::setup();
         defmt::info!("hello world");
     }
 
     #[test]
     #[timeout(60)]
     async fn eink_hello_world() {
-        let mut board = board::setup().await;
+        let mut board = board::setup();
         let display = &mut board.eink;
         let message = [
             "##### #   #  #### #   # # # #",
@@ -90,7 +90,7 @@ mod tests {
     #[timeout(60)]
     async fn eink_partial_update() {
         let total = 6;
-        let mut board = board::setup().await;
+        let mut board = board::setup();
         let display = &mut board.eink;
         let width = 112;
         let height = PROFONT_12_POINT.character_size.height * 2 + 2;
@@ -180,7 +180,9 @@ mod tests {
     #[test]
     #[timeout(20)]
     async fn can() {
-        let mut board = nrf_manager::board::setup().await;
+        let mut board = nrf_manager::board::setup();
+        defmt::unwrap!(board.can_listen.init().await, "CAN LISTEN init failed");
+        defmt::unwrap!(board.can_obd2.init().await, "OBD2 CAN init failed");
         defmt::unwrap!(board.can_listen.wake().await, "CAN LISTEN wake failed");
         defmt::unwrap!(board.can_obd2.wake().await, "OBD2 CAN wake failed");
 
