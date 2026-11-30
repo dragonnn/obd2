@@ -3,6 +3,7 @@ use core::any::TypeId;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::Instant;
+use embassy_time::Timer;
 use embedded_can::{Frame as _, Id};
 use heapless::index_map::{Entry, FnvIndexMap};
 use hsmc::Duration;
@@ -160,8 +161,18 @@ pub fn sender() -> Obd2StateSender {
 
 #[embassy_executor::task]
 pub async fn run(mut obd2: Can) {
-    info!("obd2 task");
-    if let Err(err) = obd2.sleep().await {
-        error!("can obd2 sleep failed")
+    Timer::after_millis(100).await;
+    if let Err(err) = obd2.init().await {
+        error!("can listen init failed");
     }
+    Timer::after_millis(100).await;
+
+    info!("obd2 task");
+    let ctx = Obd2Context {
+        obd2: Obd2::new(obd2),
+    };
+    let mut machine = Obd2State::new(ctx, &EVENT_CHAN);
+    machine.run().await.unwrap();
+    // `into_context()` still works after Embassy run exits cleanly.
+    let _ctx = machine.into_context();
 }

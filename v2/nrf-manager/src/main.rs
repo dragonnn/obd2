@@ -17,8 +17,6 @@ use ieee802154::mac::FrameSerDesContext;
 use nrf_manager::board;
 use {defmt_rtt as _, panic_probe as _};
 
-use crate::tasks::{can, car, eink, lyra};
-
 mod prelude;
 mod tasks;
 
@@ -62,16 +60,16 @@ impl Wdg {
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let board::Board {
-        mut pins,
+        pins,
         spi: _spi,
-        mut can_listen,
-        mut can_obd2,
+        can_listen,
+        can_obd2,
         eink,
         lyra_uart,
         ext_uart: _ext_uart,
         radio: _radio,
         wdt,
-    } = board::setup().await;
+    } = board::setup();
     let (mut wdg0, mut wdg1) = Wdg::new(wdt).await;
 
     /*let mut ieee802154 = embassy_nrf::radio::ieee802154::Radio::new(_radio, Ieee802154Irqs);
@@ -79,14 +77,14 @@ async fn main(spawner: Spawner) {
     ieee802154.set_cca(radio::ieee802154::Cca::CarrierSense);*/
     info!("Main loop");
     //state::radio_task().await;
-    let (rpc_server, rpc_sender) = lyra::rpc::init(lyra_uart, spawner);
-    spawner.spawn(lyra::rpc::run(rpc_server).unwrap());
-    spawner.spawn(car::ignition::run(pins.ignition).unwrap());
-    spawner.spawn(car::state::run().unwrap());
-    spawner.spawn(eink::state::run(eink).unwrap());
-    spawner.spawn(lyra::state::run(pins.lyra_power, rpc_sender).unwrap());
-    spawner.spawn(can::obd2::run(can_obd2).unwrap());
-    spawner.spawn(can::listen::run(can_listen).unwrap());
+    let (rpc_server, rpc_sender) = tasks::lyra::rpc::init(lyra_uart, spawner);
+    spawner.spawn(tasks::lyra::rpc::run(rpc_server).unwrap());
+    spawner.spawn(tasks::car::ignition::run(pins.ignition).unwrap());
+    spawner.spawn(tasks::car::state::run().unwrap());
+    spawner.spawn(tasks::eink::state::run(eink).unwrap());
+    spawner.spawn(tasks::lyra::state::run(pins.lyra_power, rpc_sender).unwrap());
+    spawner.spawn(tasks::can::obd2::run(can_obd2).unwrap());
+    spawner.spawn(tasks::can::listen::run(can_listen).unwrap());
 
     loop {
         wdg0.pet().await;

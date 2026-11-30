@@ -108,7 +108,7 @@ impl LyraPower {
 }
 
 /// Establish idle GPIO levels before initializing the CAN controllers.
-pub async fn setup() -> Board {
+pub fn setup() -> Board {
     let mut config = embassy_nrf::config::Config::default();
     config.hfclk_source = embassy_nrf::config::HfclkSource::ExternalXtal;
     config.dcdc.reg0 = false;
@@ -189,58 +189,6 @@ pub async fn setup() -> Board {
         radio: p.RADIO,
         wdt: p.WDT,
     };
-
-    // U13 holds the Lyra power latch in reset for up to 350 ms after power-on.
-    // Establish every GPIO and UART before waiting or initializing CAN.
-    Timer::after_millis(400).await;
-    info!("can init start");
-    for i in 0..5000 {
-        let name = "can_listen";
-        let controller = &mut board.can_listen;
-        match controller.init().await {
-            Ok(variant) => {
-                info!(
-                    "{} async driver initialized: {:?}, 40 MHz, 500 kbit/s classic CAN",
-                    name, variant
-                );
-                match controller.sleep().await {
-                    Ok(()) => {
-                        info!("{} sleep requested", name);
-                        break;
-                    }
-                    Err(error) => warn!("{} sleep failed: {:?}", name, error),
-                }
-                error!("wtf break");
-                break;
-            }
-            Err(error) => warn!("{} async driver initialization failed: {:?}", name, error),
-        }
-        Timer::after_millis(10).await;
-    }
-
-    for i in 0..5000 {
-        let name = "can_obd2";
-        let controller = &mut board.can_obd2;
-        match controller.init().await {
-            Ok(variant) => {
-                info!(
-                    "{} async driver initialized: {:?}, 40 MHz, 500 kbit/s classic CAN",
-                    name, variant
-                );
-                match controller.sleep().await {
-                    Ok(()) => {
-                        info!("{} sleep requested", name);
-                        break;
-                    }
-                    Err(error) => warn!("{} sleep failed: {:?}", name, error),
-                }
-                error!("wtf break");
-                break;
-            }
-            Err(error) => warn!("{} async driver initialization failed: {:?}", name, error),
-        }
-    }
-    Timer::after_millis(2000).await;
 
     board
 }

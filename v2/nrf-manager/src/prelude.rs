@@ -1,6 +1,5 @@
-pub use crate::tasks::car::state::CarEvent;
-pub use crate::tasks::car::state::sender as car_event_sender;
-
-pub use crate::tasks::lyra::state::LyraEvent;
-pub use crate::tasks::lyra::state::LyraSender;
-pub use crate::tasks::lyra::state::sender as lyra_event_sender;
+pub use crate::tasks::{
+    can::obd2::{Obd2Event, Obd2StateSender as Obd2Sender, sender as obd2_event_sender},
+    car::state::{CarEvent, sender as car_event_sender},
+    lyra::state::{LyraEvent, LyraSender, sender as lyra_event_sender},
+};
