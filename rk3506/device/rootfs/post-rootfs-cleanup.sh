@@ -60,3 +60,13 @@ rm -rf \
     "$TARGET_DIR/mnt/udisk" \
     "$TARGET_DIR/mnt/usb_storage" \
     "$TARGET_DIR/mnt/external_sd"
+
+# Root SSH access is authorized by the key in the rootfs overlay. sshd ignores
+# authorized_keys when the file or any parent directory is group- or
+# world-writable, and the overlay rsync normalizes modes to 0644/0755. Pin the
+# expected modes on the target that is actually packed into the image;
+# Buildroot's fakeroot stage rewrites ownership to root:root afterwards.
+if [ -f "$TARGET_DIR/root/.ssh/authorized_keys" ]; then
+    chmod 0700 "$TARGET_DIR/root" "$TARGET_DIR/root/.ssh"
+    chmod 0600 "$TARGET_DIR/root/.ssh/authorized_keys"
+fi

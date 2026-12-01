@@ -41,6 +41,15 @@ chmod 0755 \
     "$TARGET_DIR/etc/init.d/S14can0" \
     "$TARGET_DIR/etc/init.d/S15obd2-dashboard"
 
+# Root SSH access uses the key shipped in the rootfs overlay. sshd ignores
+# authorized_keys when any path component is group- or world-writable, and the
+# overlay rsync normalizes modes to 0644/0755, so pin the expected modes here.
+# Buildroot's image stage rewrites ownership to root:root for the whole target.
+if [ -f "$TARGET_DIR/root/.ssh/authorized_keys" ]; then
+    chmod 0700 "$TARGET_DIR/root" "$TARGET_DIR/root/.ssh"
+    chmod 0600 "$TARGET_DIR/root/.ssh/authorized_keys"
+fi
+
 # Install the direct framebuffer color diagnostic.  It writes pixels according
 # to fb0's reported bitfields, so this test is independent of fbcon/vt.color.
 FB_TEST_CC="${TARGET_CC:-}"
