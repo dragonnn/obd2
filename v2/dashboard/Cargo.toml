@@ -25,8 +25,9 @@ slint = { version = "1.18.0", default-features = false }
 signal-hook = "0.4.4"
 input = { version = "0.10.0", optional = true }
 
-tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }
+syslog-tracing = "0.3.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt"] }
 
 lyra-protocol = { path = "../nrf-manager/crates/lyra-protocol" }

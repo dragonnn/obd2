@@ -5,6 +5,7 @@ impl super::Obd2StateIgnitionOnActions for super::Obd2StateActionContext<'_> {
         self.obd2.enable_obd2_pid_periods();
     }
     async fn read(&mut self) {
+        return;
         let mut all_ok = true;
         let mut any_ok = false;
 

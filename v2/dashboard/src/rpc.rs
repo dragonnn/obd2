@@ -6,18 +6,14 @@
 
 use std::error::Error;
 use std::io;
-use std::thread;
 use std::time::Duration;
 
 use lyra_protocol::{HostAliveEndpoint, HostProbeTopic, ShutdownAckEndpoint, ShutdownRequestTopic};
 use postcard_rpc::header::VarSeqKind;
 use postcard_rpc::host_client::{HostClient, HostErr, MultiSubRxError};
 use postcard_rpc::standard_icd::WireError;
-use tokio::runtime::Builder;
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
-
-mod logging;
 
 // U9 connects the nRF UART to Lyra UART1 (TX pin 15, RX pin 16).
 const UART: &str = "/dev/ttyS1";
@@ -29,20 +25,7 @@ const SUBSCRIPTION_QUEUE: usize = 16;
 const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
-pub fn start() -> io::Result<()> {
-    let runtime = Builder::new_current_thread()
-        .enable_io()
-        .enable_time()
-        .build()?;
-    thread::Builder::new()
-        .name("lyra-rpc".into())
-        .spawn(move || {
-            tracing::subscriber::with_default(logging::subscriber(), || runtime.block_on(run()));
-        })?;
-    Ok(())
-}
-
-async fn run() {
+pub async fn start() {
     let mut shutdown_started = false;
     loop {
         match serve(&mut shutdown_started).await {
