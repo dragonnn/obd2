@@ -17,8 +17,8 @@
 			"path": "obd2-dashboard"
 		},
 		{
-			"name": "obd2-dashboard-slint",
-			"path": "obd2-dashboard-slint"
+			"name": "v2/dashboard",
+			"path": "v2/dashboard"
 		},
 		{
 			"name": "obd2-simulator/host",
@@ -41,7 +41,8 @@
 			"path": "ha-daemon"
 		},
 		{
-			"path": "rk3506"
+			"name": "v2/buildroot",
+			"path": "v2/buildroot"
 		},
                 {
                         "path": "3d"

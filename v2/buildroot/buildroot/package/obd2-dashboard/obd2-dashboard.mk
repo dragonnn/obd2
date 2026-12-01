@@ -2,7 +2,7 @@
 # obd2-dashboard
 ################################################################################
 
-OBD2_DASHBOARD_SITE = /project/obd2-dashboard-slint
+OBD2_DASHBOARD_SITE = /project/dashboard
 OBD2_DASHBOARD_SITE_METHOD = local
 # Preserve unchanged mtimes and Cargo output during Buildroot's initial sync.
 OBD2_DASHBOARD_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
@@ -11,7 +11,7 @@ OBD2_DASHBOARD_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 # Buildroot uses rsync -u, which skips edits with older source timestamps.
 # Follow it with a checksum sync without -u, also removing deleted sources.
 # Changed files get fresh mtimes so Cargo notices them; cache/stamps survive.
-OBD2_DASHBOARD_LYRA_PROTOCOL = v2/nrf-manager/crates/lyra-protocol
+OBD2_DASHBOARD_LYRA_PROTOCOL = nrf-manager/crates/lyra-protocol
 define OBD2_DASHBOARD_SYNC_SOURCES
 	rsync -a --delete --chmod=u=rwX,go=rX \
 		$(OBD2_DASHBOARD_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS) \
@@ -26,7 +26,7 @@ OBD2_DASHBOARD_DEPENDENCIES = eudev fontconfig libdrm libevdev libinput libxkbco
 OBD2_DASHBOARD_CARGO_ENV = PKG_CONFIG_PATH=$(STAGING_DIR)/usr/lib/pkgconfig:$(STAGING_DIR)/usr/share/pkgconfig
 OBD2_DASHBOARD_CARGO_BUILD_OPTS = --no-default-features --features board-kms
 OBD2_DASHBOARD_CARGO_INSTALL_OPTS = --no-default-features --features board-kms
-OBD2_DASHBOARD_SLINT_FONT = $(firstword $(wildcard /project/obd2-dashboard-slint/vendor/i-slint-common*/sharedfontique/Inter-VariableFont.ttf))
+OBD2_DASHBOARD_SLINT_FONT = $(firstword $(wildcard /project/dashboard/vendor/i-slint-common*/sharedfontique/Inter-VariableFont.ttf))
 
 define OBD2_DASHBOARD_INSTALL_FONT
 	install -d $(TARGET_DIR)/usr/share/fonts/slint

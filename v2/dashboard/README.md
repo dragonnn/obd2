@@ -55,7 +55,7 @@ Slint continues receiving input events at their original rate. It does not inter
 `show-touch-indicators` property to `false` to hide the diagnostic overlay.
 The hook records up to ten contacts; widget gesture handling remains Slint's.
 
-From `../rk3506`, `./lyra-build obd2` rebuilds the application and deploys it to
+From `../buildroot`, `./lyra-build obd2` rebuilds the application and deploys it to
 `/mnt/sdcard/obd2`, then restarts the dashboard. No firmware reflash is needed.
 The coordinate and contact-state checks can also run on the host:
 

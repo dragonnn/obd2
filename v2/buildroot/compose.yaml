@@ -14,6 +14,6 @@ services:
       - ./kernel:/project/kernel:ro
       - ./buildroot:/project/buildroot:ro
       - ./device:/project/device:ro
-      - ../obd2-dashboard-slint:/project/obd2-dashboard-slint:ro
-      - ../v2/nrf-manager/crates/lyra-protocol:/project/v2/nrf-manager/crates/lyra-protocol:ro
+      - ../dashboard:/project/dashboard:ro
+      - ../nrf-manager/crates/lyra-protocol:/project/nrf-manager/crates/lyra-protocol:ro
       - ./patches:/project/patches:ro
