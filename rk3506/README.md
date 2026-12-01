@@ -56,6 +56,16 @@ Source syncing detects changed contents and removed files while preserving
 unchanged file timestamps. The first build compiles any missing dependencies;
 `./lyra-build clean` and full image/rootfs builds invalidate this package cache.
 
+`./lyra-build obd2-ssh` performs the same build and deploys it over SSH/SCP, so
+no USB cable is required. It targets `root@192.168.89.107` using
+`~/.ssh/id_ed25519_lyra`, whose public half is installed into the rootfs by
+`device/rootfs/root/.ssh/authorized_keys`. Override the target with
+`LYRA_SSH_HOST`, `LYRA_SSH_USER` or `LYRA_SSH_KEY`.
+
+Both deploy actions address the board explicitly, so a second ADB transport (for
+example a phone found by mDNS discovery) no longer breaks `./lyra-build obd2`.
+Set `LYRA_ADB_SERIAL` if the board is not the only USB ADB device.
+
 The CO6300 board configuration includes an interrupt-driven CST3530 touchscreen
 driver. See [CST3530 wiring and validation](cst3530.md) before connecting it.
 It also enables CAN0 and CAN1 as 500 kbit/s SocketCAN interfaces. See

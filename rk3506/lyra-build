@@ -22,6 +22,73 @@ refresh_project_packages() {
             fi'
 }
 
+# Build only the local dashboard package and copy the resulting ARM binary out
+# of the container into sdk/obd2. Shared by the ADB and SSH deploy actions.
+build_obd2_binary() {
+    "$project_dir/lyra-build" sync-sources
+    docker compose -f "$project_dir/compose.yaml" run --rm lyra-sdk \
+        bash -lc 'set -euo pipefail
+            make -C buildroot O=output/rockchip_rk3506_luckfox obd2-dashboard-rebuild
+            output=buildroot/output/rockchip_rk3506_luckfox
+            target_dir="$output/target"
+            # Package rebuilds install here when per-package directories
+            # are enabled; the merged firmware target may still be old.
+            if grep -q "^BR2_PER_PACKAGE_DIRECTORIES=y$" "$output/.config"; then
+                target_dir="$output/per-package/obd2-dashboard/target"
+            fi
+            install -D -m 0755 "$target_dir/usr/bin/obd2" /sdk/obd2'
+    test -x "$project_dir/sdk/obd2"
+}
+
+# SSH deployment target for the obd2-ssh action. The defaults match the key
+# installed by the rootfs overlay. Override with LYRA_SSH_HOST, LYRA_SSH_USER
+# or LYRA_SSH_KEY.
+lyra_ssh_host=${LYRA_SSH_HOST:-192.168.89.107}
+lyra_ssh_user=${LYRA_SSH_USER:-root}
+lyra_ssh_key=${LYRA_SSH_KEY:-$HOME/.ssh/id_ed25519_lyra}
+
+# -F /dev/null keeps the deploy independent of the local and system ssh_config,
+# which is also required while /etc/ssh/ssh_config.d has invalid ownership.
+# BatchMode makes an authentication failure abort with a clear error instead of
+# blocking on a password prompt.
+lyra_ssh_opts=(
+    -F /dev/null
+    -i "$lyra_ssh_key"
+    -o IdentitiesOnly=yes
+    -o BatchMode=yes
+    -o StrictHostKeyChecking=accept-new
+    -o ConnectTimeout=10
+)
+
+# Resolve the board's ADB serial. Any second transport, such as a phone picked
+# up by adb's mDNS discovery, makes a bare `adb` command fail with "more than
+# one device/emulator", so the board is always addressed explicitly. Prefer a
+# USB transport, and honour LYRA_ADB_SERIAL / ANDROID_SERIAL overrides.
+lyra_adb_serial() {
+    if [[ -n "${LYRA_ADB_SERIAL:-${ANDROID_SERIAL:-}}" ]]; then
+        printf '%s\n' "${LYRA_ADB_SERIAL:-$ANDROID_SERIAL}"
+        return 0
+    fi
+
+    local -a candidates=()
+    mapfile -t candidates < <(
+        adb devices -l | awk 'NR > 1 && $2 == "device" && $0 ~ /usb:/ { print $1 }'
+    )
+
+    if (( ${#candidates[@]} == 1 )); then
+        printf '%s\n' "${candidates[0]}"
+        return 0
+    fi
+
+    if (( ${#candidates[@]} == 0 )); then
+        echo "No USB ADB device found. Is the board connected over USB?" >&2
+    else
+        echo "Multiple USB ADB devices found: ${candidates[*]}" >&2
+    fi
+    echo "Set LYRA_ADB_SERIAL (or ANDROID_SERIAL) to the board's serial." >&2
+    return 1
+}
+
 action=${1:-shell}
 shift || true
 
@@ -80,25 +147,28 @@ case "$action" in
         exec "$flash_tool" uf "$firmware"
         ;;
     obd2)
-        # Build only the local dashboard package, copy the resulting target
-        # binary out of the container, and deploy it over ADB. This avoids
-        # rebuilding or reflashing the complete firmware image.
-        "$project_dir/lyra-build" sync-sources
-        docker compose -f "$project_dir/compose.yaml" run --rm lyra-sdk \
-            bash -lc 'set -euo pipefail
-                make -C buildroot O=output/rockchip_rk3506_luckfox obd2-dashboard-rebuild
-                output=buildroot/output/rockchip_rk3506_luckfox
-                target_dir="$output/target"
-                # Package rebuilds install here when per-package directories
-                # are enabled; the merged firmware target may still be old.
-                if grep -q "^BR2_PER_PACKAGE_DIRECTORIES=y$" "$output/.config"; then
-                    target_dir="$output/per-package/obd2-dashboard/target"
-                fi
-                install -D -m 0755 "$target_dir/usr/bin/obd2" /sdk/obd2'
-        test -x "$project_dir/sdk/obd2"
-        adb shell /etc/init.d/S15obd2-dashboard stop
-        adb push "$project_dir/sdk/obd2" /mnt/sdcard/obd2
-        adb shell /etc/init.d/S15obd2-dashboard start
+        # Deploy the freshly built dashboard over ADB. This avoids rebuilding
+        # or reflashing the complete firmware image.
+        # Resolve the serial first so a missing or ambiguous device fails
+        # before the build starts.
+        lyra_serial=$(lyra_adb_serial)
+        build_obd2_binary
+        adb -s "$lyra_serial" shell /etc/init.d/S15obd2-dashboard stop
+        adb -s "$lyra_serial" push "$project_dir/sdk/obd2" /mnt/sdcard/obd2
+        adb -s "$lyra_serial" shell /etc/init.d/S15obd2-dashboard start
+        ;;
+    obd2-ssh)
+        # Same build as obd2, but deployed over SSH/SCP so no USB/ADB cable is
+        # needed. The binary is uploaded beside its destination and moved into
+        # place, so a failed transfer cannot leave a truncated dashboard.
+        build_obd2_binary
+        lyra_target="$lyra_ssh_user@$lyra_ssh_host"
+        echo "Deploying to $lyra_target over SSH"
+        ssh "${lyra_ssh_opts[@]}" "$lyra_target" /etc/init.d/S15obd2-dashboard stop
+        scp "${lyra_ssh_opts[@]}" "$project_dir/sdk/obd2" "$lyra_target:/mnt/sdcard/obd2.new"
+        ssh "${lyra_ssh_opts[@]}" "$lyra_target" \
+            'chmod 0755 /mnt/sdcard/obd2.new && mv -f /mnt/sdcard/obd2.new /mnt/sdcard/obd2'
+        ssh "${lyra_ssh_opts[@]}" "$lyra_target" /etc/init.d/S15obd2-dashboard start
         ;;
     download)
         mkdir -p "$project_dir/sdk"
@@ -261,7 +331,7 @@ case "$action" in
         exec docker compose -f "$project_dir/compose.yaml" run --rm lyra-sdk bash
         ;;
     *)
-        echo "Usage: $0 {image|download|download-cache|prepare|sync-sources|lunch|build|obd2|clean|flash|rootfs|kernel|uboot|firmware|buildroot-config|shell}" >&2
+        echo "Usage: $0 {image|download|download-cache|prepare|sync-sources|lunch|build|obd2|obd2-ssh|clean|flash|rootfs|kernel|uboot|firmware|buildroot-config|shell}" >&2
         exit 2
         ;;
 esac
