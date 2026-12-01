@@ -2,7 +2,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration as TimeDuration, Instant, Timer, with_timeout};
 use hsmc::{Duration, statechart};
-use lyra_protocol::{ControlId, EchoProbeTopic, ShutdownRequestTopic};
+use lyra_protocol::{ControlId, HostProbeTopic, ShutdownRequestTopic};
 use postcard_rpc::header::VarSeq;
 
 use crate::board::LyraPower;
@@ -88,7 +88,7 @@ impl LyraContext {
             with_timeout(
                 timeout,
                 self.rpc_sender
-                    .publish::<EchoProbeTopic>(VarSeq::Seq4(id as i32), &id),
+                    .publish::<HostProbeTopic>(VarSeq::Seq4(id as i32), &id),
             )
             .await,
             Ok(Ok(()))

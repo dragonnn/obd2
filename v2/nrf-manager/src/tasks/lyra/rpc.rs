@@ -4,7 +4,7 @@ use embassy_executor::Spawner;
 use embassy_nrf::buffered_uarte::{BufferedUarte, BufferedUarteRx, BufferedUarteTx};
 use embassy_sync_0_7::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::Timer;
-use lyra_protocol::{ControlId, EchoEndpoint, EchoPayload, EchoReplyTopic, ShutdownAckTopic};
+use lyra_protocol::{ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, ShutdownAckEndpoint};
 use postcard_rpc::{
     define_dispatch,
     header::VarHeader,
@@ -56,16 +56,18 @@ define_dispatch! {
 
     endpoints: {
         list: lyra_protocol::ENDPOINTS;
-        | EndpointTy   | kind     | handler |
-        | ----------   | ----     | ------- |
-        | EchoEndpoint | blocking | echo    |
+        | EndpointTy          | kind     | handler      |
+        | ----------          | ----     | -------      |
+        | EchoEndpoint        | blocking | echo         |
+        | HostAliveEndpoint   | async    | host_alive   |
+        | ShutdownAckEndpoint | async    | shutdown_ack |
     };
     topics_in: {
         list: lyra_protocol::TOPICS_IN;
-        | TopicTy          | kind  | handler      |
-        | -------          | ----  | -------      |
-        | EchoReplyTopic   | async | echo_reply   |
-        | ShutdownAckTopic | async | shutdown_ack |
+        | TopicTy | kind | handler |
+        | ------- | ---- | ------- |
+        // No Lyra-to-firmware topics are wired up yet. Add future OBD2 PID
+        // streams here once the ignition-on path exists.
     };
     topics_out: {
         list: lyra_protocol::TOPICS_OUT;
@@ -76,14 +78,14 @@ fn echo(_context: &mut (), _header: VarHeader, payload: EchoPayload) -> EchoPayl
     payload
 }
 
-async fn echo_reply(_context: &mut (), _header: VarHeader, id: ControlId, _tx: &RpcSender) {
+async fn host_alive(_context: &mut (), _header: VarHeader, id: ControlId) {
     super::state::sender()
         .send(super::state::LyraEvent::EchoReply { id })
         .await
         .unwrap();
 }
 
-async fn shutdown_ack(_context: &mut (), _header: VarHeader, id: ControlId, _tx: &RpcSender) {
+async fn shutdown_ack(_context: &mut (), _header: VarHeader, id: ControlId) {
     super::state::sender()
         .send(super::state::LyraEvent::ShutdownAck { id })
         .await

@@ -178,7 +178,7 @@ so the nRF can initiate a health probe or shutdown without waiting for Lyra
 to poll. Paired topics need explicit command IDs, acknowledgements and
 timeouts; they do not automatically become request/response endpoints.
 
-The initial implementation is in [src/lyra/rpc.rs](src/lyra/rpc.rs). It uses
+The initial implementation is in [src/tasks/lyra/rpc.rs](src/tasks/lyra/rpc.rs). It uses
 buffered UART reception at 115200 baud, 8N1, and COBS-delimited frames. Its
 `lyra/echo` endpoint returns up to 128 arbitrary bytes unchanged, including
 zero bytes. Standard postcard-rpc ping and schema endpoints are also
@@ -212,7 +212,7 @@ use postcard_rpc::{
 };
 
 let client = HostClient::<WireError>::try_new_serial_cobs(
-    "/dev/ttyS1", "error", 8, 115_200, VarSeqKind::Seq2,
+    "/dev/ttyS1", "error", 8, 115_200, VarSeqKind::Seq4,
 ).expect("open nRF serial port");
 
 let request = EchoPayload::from_slice(b"hello nRF\0").unwrap();
@@ -220,7 +220,7 @@ let response = client.send_resp::<EchoEndpoint>(&request).await.unwrap();
 assert_eq!(response, request);
 ```
 
-The ignition/car tasks drive [src/lyra/state.rs](src/lyra/state.rs), which owns
+The ignition/car tasks drive [src/tasks/lyra/state.rs](src/tasks/lyra/state.rs), which owns
 the power latch. The RPC transport is initialized first and shares its sender
 with this controller. The implemented chart is shown below; the earlier Lyra
 diagram describes the architecture proposal.
@@ -252,21 +252,23 @@ Its current defaults are:
   Another `PowerOff` cancels the pending `PowerOn`. Duplicate requests and
   ACKs do not reset the shutdown deadline.
 
-Control messages use a `u64` ID in the message body. Lyra must subscribe to
-both outgoing topics before relying on this lifecycle:
+Control messages carry a `u64` ID in the message body. The nRF announces work
+on a topic and Lyra answers with a normal endpoint request, so every answer is
+matched by the library's own sequence number rather than by reusing one across
+an unsolicited message. Lyra must subscribe to both outgoing topics and handle
+both endpoints before relying on this lifecycle:
 
-| Topic | Direction | Lyra behaviour |
+| Message | Direction | Lyra behaviour |
 | --- | --- | --- |
-| `lyra/echo/probe` | nRF to Lyra | Publish the same ID on `lyra/echo/reply` |
-| `lyra/echo/reply` | Lyra to nRF | Reply to the current probe; old IDs are ignored |
-| `lyra/shutdown/request` | nRF to Lyra | Accept once per ID and publish that ID on `lyra/shutdown/ack` |
-| `lyra/shutdown/ack` | Lyra to nRF | Confirm acceptance, then remain responsive until it is safe to cut power |
+| `lyra/host-probe` topic | nRF to Lyra | Call the `lyra/host-alive` endpoint with the same ID |
+| `lyra/host-alive` endpoint | Lyra to nRF | Answer the current probe; old IDs are ignored |
+| `lyra/shutdown-req` topic | nRF to Lyra | Accept once per ID and call `lyra/shutdown-ack` with it |
+| `lyra/shutdown-ack` endpoint | Lyra to nRF | Confirm acceptance, then remain responsive until it is safe to cut power |
 
 The existing `lyra/echo` endpoint still tests requests from Lyra to the nRF.
 It does not answer nRF-initiated probes. Echo health currently establishes
 that Lyra's control handler responds; PID acquisition readiness and freshness
-still need separate reporting. The Linux-side topic handlers are not yet
-implemented here.
+still need separate reporting.
 
 The host tests run the actual `hsmc` chart with mock power and UART output,
 and a controllable Embassy clock:

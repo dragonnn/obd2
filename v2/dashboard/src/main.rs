@@ -15,10 +15,11 @@ use signal_hook::iterator::Signals;
 
 slint::include_modules!();
 
-#[cfg(feature = "board-kms")]
 mod rpc;
 #[cfg(feature = "board-kms")]
 mod touch;
+
+mod can;
 
 #[cfg(feature = "board-kms")]
 fn configure_board_backend() {
@@ -222,7 +223,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     ui.on_brightness_changed(write_brightness);
 
-    #[cfg(feature = "board-kms")]
     rpc::start()?;
 
     ui.run()?;

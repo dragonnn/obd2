@@ -1,27 +1,33 @@
-//! Lyra-side handler for nRF manager control topics over UART.
+//! Lyra-side postcard-rpc client for the nRF manager over UART.
+//!
+//! The nRF manager is the postcard-rpc server. It starts control exchanges by
+//! publishing a topic; this client answers each one with a normal endpoint
+//! request, so the library owns framing and sequence numbers.
 
+use std::error::Error;
 use std::io;
 use std::thread;
 use std::time::Duration;
 
-use lyra_protocol::{
-    ControlId, EchoProbeTopic, EchoReplyTopic, ShutdownAckTopic, ShutdownRequestTopic,
-};
-use postcard_rpc::accumulator::raw::{CobsAccumulator, FeedResult};
-use postcard_rpc::header::{VarHeader, VarKey, VarSeq};
-use postcard_rpc::{Key, Topic};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::Command;
+use lyra_protocol::{HostAliveEndpoint, HostProbeTopic, ShutdownAckEndpoint, ShutdownRequestTopic};
+use postcard_rpc::header::VarSeqKind;
+use postcard_rpc::host_client::{HostClient, HostErr, MultiSubRxError};
+use postcard_rpc::standard_icd::WireError;
 use tokio::runtime::Builder;
-use tokio_serial::{SerialPortBuilderExt, SerialStream};
-use tracing::{debug, error, info, trace, warn};
+use tokio::time::timeout;
+use tracing::{debug, error, info, warn};
 
 mod logging;
 
 // U9 connects the nRF UART to Lyra UART1 (TX pin 15, RX pin 16).
 const UART: &str = "/dev/ttyS1";
 const BAUD: u32 = 115_200;
-const FRAME_BYTES: usize = 1024;
+// The error path served by the firmware's standard ICD dispatcher.
+const ERROR_PATH: &str = "error";
+const OUTGOING_QUEUE: usize = 8;
+const SUBSCRIPTION_QUEUE: usize = 16;
+const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
+const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
 pub fn start() -> io::Result<()> {
     let runtime = Builder::new_current_thread()
@@ -38,128 +44,119 @@ pub fn start() -> io::Result<()> {
 
 async fn run() {
     let mut shutdown_started = false;
-    let mut request_shutdown = || {
-        if shutdown_started {
-            debug!("Poweroff already requested");
-            return;
+    loop {
+        match serve(&mut shutdown_started).await {
+            Ok(()) => debug!("UART RPC connection closed"),
+            Err(error) => warn!(port = UART, %error, "UART RPC disconnected"),
         }
-        match Command::new("/sbin/poweroff").spawn() {
-            Ok(mut child) => {
-                shutdown_started = true;
-                info!("Poweroff started");
-                // BusyBox syncs storage before notifying init. Keep answering probes.
-                tokio::spawn(async move {
-                    match child.wait().await {
-                        Ok(status) if status.success() => {}
-                        Ok(status) => error!(%status, "Poweroff failed"),
-                        Err(error) => error!(%error, "Could not wait for poweroff"),
+        tokio::time::sleep(RECONNECT_DELAY).await;
+    }
+}
+
+async fn serve(shutdown_started: &mut bool) -> Result<(), Box<dyn Error>> {
+    let client = HostClient::<WireError>::try_new_serial_cobs(
+        UART,
+        ERROR_PATH,
+        OUTGOING_QUEUE,
+        BAUD,
+        VarSeqKind::Seq4,
+    )
+    .map_err(io::Error::other)?;
+
+    let result = answer(&client, shutdown_started).await;
+
+    // Stop the I/O workers that were spawned for this connection.
+    client.close();
+    result
+}
+
+async fn answer(
+    client: &HostClient<WireError>,
+    shutdown_started: &mut bool,
+) -> Result<(), Box<dyn Error>> {
+    let mut probes = client
+        .subscribe_multi::<HostProbeTopic>(SUBSCRIPTION_QUEUE)
+        .await?;
+    let mut shutdowns = client
+        .subscribe_multi::<ShutdownRequestTopic>(SUBSCRIPTION_QUEUE)
+        .await?;
+    info!(port = UART, baud = BAUD, "UART RPC listening");
+
+    loop {
+        tokio::select! {
+            probe = probes.recv() => {
+                let Some(id) = recv(&probe, "host probe")? else {
+                    continue;
+                };
+                match timeout(REPLY_TIMEOUT, client.send_resp::<HostAliveEndpoint>(&id)).await {
+                    Ok(Ok(())) => debug!(id, "Answered host probe"),
+                    Ok(Err(HostErr::Closed)) | Err(_) => {
+                        warn!(id, "Could not answer host probe");
                     }
-                });
-            }
-            Err(error) => error!(%error, "Could not start poweroff"),
-        }
-    };
-
-    loop {
-        match tokio_serial::new(UART, BAUD).open_native_async() {
-            Ok(mut port) => {
-                info!(port = UART, baud = BAUD, "UART RPC listening");
-                if let Err(error) = serve(&mut port, &mut request_shutdown).await {
-                    warn!(port = UART, %error, "UART RPC disconnected");
+                    Ok(Err(error)) => warn!(id, %error, "Could not answer host probe"),
                 }
             }
-            Err(error) => warn!(port = UART, %error, "Could not open RPC UART"),
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-}
-
-async fn serve(port: &mut SerialStream, request_shutdown: &mut impl FnMut()) -> io::Result<()> {
-    let mut accumulator = CobsAccumulator::<FRAME_BYTES>::new();
-    let mut input = [0; 256];
-    let mut discarding = false;
-    loop {
-        let count = port.read(&mut input).await?;
-        if count == 0 {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "UART closed"));
-        }
-
-        for chunk in input[..count].split_inclusive(|byte| *byte == 0) {
-            let ends_frame = chunk.last() == Some(&0);
-            if discarding {
-                discarding = !ends_frame;
-                continue;
-            }
-            match accumulator.feed(chunk) {
-                FeedResult::Success { data, .. } => {
-                    handle_frame(port, data, request_shutdown).await?;
+            request = shutdowns.recv() => {
+                let Some(id) = recv(&request, "shutdown request")? else {
+                    continue;
+                };
+                match timeout(REPLY_TIMEOUT, client.send_resp::<ShutdownAckEndpoint>(&id)).await {
+                    Ok(Ok(())) => info!(id, "Acknowledged shutdown request"),
+                    Ok(Err(error)) => {
+                        warn!(id, %error, "Could not acknowledge shutdown request; not powering off");
+                        continue;
+                    }
+                    Err(_) => {
+                        warn!(id, "Could not acknowledge shutdown request; not powering off");
+                        continue;
+                    }
                 }
-                FeedResult::OverFull(_) => {
-                    trace!("Discarding oversized UART frame");
-                    discarding = !ends_frame;
-                }
-                FeedResult::DeserError(_) => trace!("Discarding invalid COBS frame"),
-                FeedResult::Consumed => {}
+                // The firmware has the acknowledgement, so the reply left this
+                // port and poweroff may stop us at any moment.
+                poweroff(shutdown_started);
             }
         }
     }
 }
 
-async fn handle_frame(
-    port: &mut SerialStream,
-    frame: &[u8],
-    request_shutdown: &mut impl FnMut(),
-) -> io::Result<()> {
-    let Some((header, body)) = VarHeader::take_from_slice(frame) else {
-        trace!("Discarding frame with invalid RPC header");
-        return Ok(());
-    };
-    let (reply_key, shutdown) = if header.key == VarKey::Key8(EchoProbeTopic::TOPIC_KEY) {
-        (EchoReplyTopic::TOPIC_KEY, false)
-    } else if header.key == VarKey::Key8(ShutdownRequestTopic::TOPIC_KEY) {
-        (ShutdownAckTopic::TOPIC_KEY, true)
-    } else {
-        trace!(key = ?header.key, "Ignoring unhandled RPC key");
-        return Ok(());
-    };
-    let seq = i32::from(header.seq_no);
-    let Ok((id, [])) = postcard::take_from_bytes::<ControlId>(body) else {
-        trace!(seq, "Discarding frame with invalid control ID");
-        return Ok(());
-    };
-
-    if shutdown {
-        info!(id, seq, "Shutdown request received");
-    } else {
-        debug!(id, seq, "Echo probe received");
+/// Extract a topic message. `None` means the subscription lagged and dropped
+/// messages; the firmware retries its probe, so keep the connection open.
+fn recv<T: Copy>(
+    received: &Result<T, MultiSubRxError>,
+    what: &str,
+) -> Result<Option<T>, Box<dyn Error>> {
+    match received {
+        Ok(message) => Ok(Some(*message)),
+        Err(MultiSubRxError::IoClosed) => Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            format!("{what} subscription closed"),
+        )
+        .into()),
+        Err(MultiSubRxError::Lagged(dropped)) => {
+            warn!(what, dropped, "Dropped stale UART RPC messages");
+            Ok(None)
+        }
     }
-    send_reply(port, reply_key, header.seq_no, id).await?;
-    if shutdown {
-        // Wait for the UART to drain before poweroff can stop the dashboard.
-        io::Write::flush(port)?;
-        info!(id, seq, "Shutdown acknowledgement sent");
-        request_shutdown();
-    } else {
-        debug!(id, seq, "Echo reply sent");
-    }
-    Ok(())
 }
 
-async fn send_reply(
-    port: &mut SerialStream,
-    key: Key,
-    seq_no: VarSeq,
-    id: ControlId,
-) -> io::Result<()> {
-    // A full RPC header takes at most 13 bytes and a postcard u64 at most 10.
-    let mut frame = [0; 23];
-    let header = VarHeader {
-        key: VarKey::Key8(key),
-        seq_no,
-    };
-    let (header_bytes, body) = header.write_to_slice(&mut frame).expect("header fits");
-    let frame_len = header_bytes.len() + postcard::to_slice(&id, body).expect("ID fits").len();
-    let mut encoded = [0; cobs::max_encoding_length(23) + 1];
-    let len = cobs::encode(&frame[..frame_len], &mut encoded);
-    port.write_all(&encoded[..=len]).await
+fn poweroff(shutdown_started: &mut bool) {
+    if *shutdown_started {
+        debug!("Poweroff already requested");
+        return;
+    }
+    match tokio::process::Command::new("/sbin/poweroff").spawn() {
+        Ok(mut child) => {
+            *shutdown_started = true;
+            info!("Poweroff started");
+            // BusyBox syncs storage before notifying init. Keep answering probes.
+            tokio::spawn(async move {
+                match child.wait().await {
+                    Ok(status) if status.success() => {}
+                    Ok(status) => error!(%status, "Poweroff failed"),
+                    Err(error) => error!(%error, "Could not wait for poweroff"),
+                }
+            });
+        }
+        Err(error) => error!(%error, "Could not start poweroff"),
+    }
 }
