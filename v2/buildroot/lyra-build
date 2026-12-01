@@ -159,13 +159,16 @@ case "$action" in
         ;;
     obd2-ssh)
         # Same build as obd2, but deployed over SSH/SCP so no USB/ADB cable is
-        # needed. The binary is uploaded beside its destination and moved into
-        # place, so a failed transfer cannot leave a truncated dashboard.
+        # needed. The new binary is uploaded to a temporary name on the SD card
+        # while the running dashboard keeps serving, so a failed transfer leaves
+        # the current dashboard untouched and the display is only blank for the
+        # rename + restart. The temporary file is on the SD card as well, so the
+        # rename is an atomic same-filesystem move rather than a copy.
         build_obd2_binary
         lyra_target="$lyra_ssh_user@$lyra_ssh_host"
         echo "Deploying to $lyra_target over SSH"
-        ssh "${lyra_ssh_opts[@]}" "$lyra_target" /etc/init.d/S15obd2-dashboard stop
         scp "${lyra_ssh_opts[@]}" "$project_dir/sdk/obd2" "$lyra_target:/mnt/sdcard/obd2.new"
+        ssh "${lyra_ssh_opts[@]}" "$lyra_target" /etc/init.d/S15obd2-dashboard stop
         ssh "${lyra_ssh_opts[@]}" "$lyra_target" \
             'chmod 0755 /mnt/sdcard/obd2.new && mv -f /mnt/sdcard/obd2.new /mnt/sdcard/obd2'
         ssh "${lyra_ssh_opts[@]}" "$lyra_target" /etc/init.d/S15obd2-dashboard start

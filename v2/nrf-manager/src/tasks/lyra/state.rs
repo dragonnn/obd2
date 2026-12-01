@@ -1,19 +1,17 @@
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::Channel;
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration as TimeDuration, Instant, Timer, with_timeout};
 use hsmc::{Duration, statechart};
 use lyra_protocol::{ControlId, HostProbeTopic, ShutdownRequestTopic};
 use postcard_rpc::header::VarSeq;
 
-use crate::board::LyraPower;
-
 use super::rpc::RpcSender;
+use crate::board::LyraPower;
 
 const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
 const MINIMUM_OFF_TIME: TimeDuration = TimeDuration::from_secs(10);
 const SHUTDOWN_POWER_CUT_DELAY: Duration = Duration::from_secs(5);
-const MISSED_ECHO_LIMIT: u8 = 3;
+const MISSED_ECHO_LIMIT: u8 = 10;
 const TX_TIMEOUT: TimeDuration = TimeDuration::from_millis(100);
 const SHUTDOWN_TIMEOUT: TimeDuration = TimeDuration::from_secs(30);
 // The power latch sequence takes at least 15 ms; reserve time for it.
@@ -85,12 +83,7 @@ impl LyraContext {
         let id = self.fresh_id();
         self.pending_echo = Some(id);
         if !matches!(
-            with_timeout(
-                timeout,
-                self.rpc_sender
-                    .publish::<HostProbeTopic>(VarSeq::Seq4(id as i32), &id),
-            )
-            .await,
+            with_timeout(timeout, self.rpc_sender.publish::<HostProbeTopic>(VarSeq::Seq4(id as i32), &id),).await,
             Ok(Ok(()))
         ) {
             warn!("Lyra echo probe could not be sent");
@@ -100,12 +93,7 @@ impl LyraContext {
     async fn request_shutdown(&mut self, timeout: TimeDuration) {
         let id = self.shutdown_id.unwrap();
         if !matches!(
-            with_timeout(
-                timeout,
-                self.rpc_sender
-                    .publish::<ShutdownRequestTopic>(VarSeq::Seq4(id as i32), &id),
-            )
-            .await,
+            with_timeout(timeout, self.rpc_sender.publish::<ShutdownRequestTopic>(VarSeq::Seq4(id as i32), &id),).await,
             Ok(Ok(()))
         ) {
             warn!("Lyra shutdown request could not be sent");
@@ -114,8 +102,7 @@ impl LyraContext {
 
     fn shutdown_tx_budget(&self) -> Option<TimeDuration> {
         let now = Instant::now();
-        (now < self.shutdown_deadline)
-            .then(|| core::cmp::min(TX_TIMEOUT, self.shutdown_deadline - now))
+        (now < self.shutdown_deadline).then(|| core::cmp::min(TX_TIMEOUT, self.shutdown_deadline - now))
     }
 
     async fn cut_power(&mut self) {

@@ -8,14 +8,16 @@ use std::error::Error;
 use tokio::runtime::{Builder, Runtime};
 use tracing::info;
 
+use crate::can::obd2;
 use crate::rpc;
 
 pub fn start() -> Result<Runtime, Box<dyn Error>> {
-    let runtime = Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
+    let runtime = Builder::new_multi_thread().enable_all().build()?;
 
-    runtime.spawn(rpc::start());
+    runtime.spawn(async {
+        tokio::spawn(rpc::start());
+        tokio::spawn(obd2::start());
+    });
     info!("tokio runtime started");
 
     // The caller keeps the runtime alive; dropping it would cancel its tasks.
