@@ -11,14 +11,15 @@ OBD2_DASHBOARD_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 # Buildroot uses rsync -u, which skips edits with older source timestamps.
 # Follow it with a checksum sync without -u, also removing deleted sources.
 # Changed files get fresh mtimes so Cargo notices them; cache/stamps survive.
-OBD2_DASHBOARD_LYRA_PROTOCOL = nrf-manager/crates/lyra-protocol
+OBD2_DASHBOARD_SHARED_CRATES = lyra-protocol hsmc types
 define OBD2_DASHBOARD_SYNC_SOURCES
 	rsync -a --delete --chmod=u=rwX,go=rX \
 		$(OBD2_DASHBOARD_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS) \
 		$(RSYNC_VCS_EXCLUSIONS) $(OBD2_DASHBOARD_SITE)/ $(@D)/
-	install -d $(@D)/../$(OBD2_DASHBOARD_LYRA_PROTOCOL)
-	rsync -a --checksum --no-times --delete $(RSYNC_VCS_EXCLUSIONS) \
-		/project/$(OBD2_DASHBOARD_LYRA_PROTOCOL)/ $(@D)/../$(OBD2_DASHBOARD_LYRA_PROTOCOL)/
+	$(foreach crate,$(OBD2_DASHBOARD_SHARED_CRATES),\
+		install -d $(@D)/../crates/$(crate) && \
+		rsync -a --checksum --no-times --delete $(RSYNC_VCS_EXCLUSIONS) \
+			/project/crates/$(crate)/ $(@D)/../crates/$(crate)/ &&) true
 endef
 OBD2_DASHBOARD_POST_RSYNC_HOOKS += OBD2_DASHBOARD_SYNC_SOURCES
 OBD2_DASHBOARD_LICENSE = MIT
