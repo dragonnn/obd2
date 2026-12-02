@@ -20,6 +20,7 @@ pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHa
     let pids = app_context.obd2_pids;
 
     slint::spawn_local(async move {
+        let mut state = UiState::default();
         loop {
             if refreshed.changed().await.is_err() {
                 break; // the OBD2 loop is gone; nothing more will arrive
@@ -28,15 +29,38 @@ pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHa
                 break; // the window was destroyed
             };
             for pid in pids.iter() {
-                apply(&ui, &pid);
+                apply(&ui, &pid, &mut state);
             }
+            // Values derived from several PIDs at once, like the old
+            // dashboard: average fuel burn and the motor icons.
+            ui.set_fuel_consumption(if state.vehicle_speed > 0.0 {
+                state.fuel_rate / state.vehicle_speed * 100.0
+            } else {
+                0.0
+            });
+            ui.set_ice_on(state.fuel_rate > 0.0);
+            // With the engine off the electric motor is always driving; with
+            // it running, it only helps while the pack is discharging.
+            ui.set_electric_on(if state.fuel_rate == 0.0 {
+                true
+            } else {
+                state.hv_battery_current > 0.0
+            });
         }
     })
     .expect("spawn on the Slint event loop")
 }
 
+/// Latest values that several UI properties are derived from together.
+#[derive(Default)]
+struct UiState {
+    fuel_rate: f32,
+    vehicle_speed: f32,
+    hv_battery_current: f32,
+}
+
 /// Projects one PID's fields onto the window properties.
-fn apply(ui: &AppWindow, pid: &Pid) {
+fn apply(ui: &AppWindow, pid: &Pid, state: &mut UiState) {
     match pid {
         Pid::BmsPid(b) => {
             ui.set_state_of_charge(b.hv_soc);
@@ -47,14 +71,14 @@ fn apply(ui: &AppWindow, pid: &Pid) {
             ui.set_maximum_temperature(b.hv_max_temp);
             // Positive current discharges, matching EnergyFlow's arrows.
             ui.set_battery_power_kw(b.hv_dc_voltage * b.hv_battery_current / 1000.0);
-            ui.set_electric_on(b.motor_electric_rpm != 0.0);
+            state.hv_battery_current = b.hv_battery_current;
         }
         Pid::IceTemperaturePid(t) => ui.set_coolant_temperature(t.temperature),
-        Pid::IceFuelRatePid(f) => {
-            ui.set_fuel_consumption(f.fuel_rate);
-            ui.set_ice_on(f.fuel_rate > 0.0);
+        Pid::IceFuelRatePid(f) => state.fuel_rate = f.fuel_rate,
+        Pid::VehicleSpeedPid(v) => {
+            ui.set_speed_kmh(v.vehicle_speed as f32);
+            state.vehicle_speed = v.vehicle_speed as f32;
         }
-        Pid::VehicleSpeedPid(v) => ui.set_speed_kmh(v.vehicle_speed as f32),
         Pid::AcPid(a) => {
             ui.set_humidity(a.humidity as f32);
             ui.set_ac_compressor_temperature(a.evaporator_temp);
