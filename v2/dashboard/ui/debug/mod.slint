@@ -22,9 +22,6 @@ component DebugFieldRow inherits HorizontalLayout {
         color: #c9d4ce;
         font-size: 18px;
         overflow: elide;
-        // Without this the layout keeps the text's full preferred width and
-        // elide never engages, so long names bleed into the next card.
-        min-width: 0px;
         horizontal-stretch: 2;
     }
 
@@ -33,9 +30,7 @@ component DebugFieldRow inherits HorizontalLayout {
         color: #e8ecea;
         font-size: 16px;
         font-weight: 600;
-        overflow: elide;
         horizontal-alignment: right;
-        min-width: 0px;
         horizontal-stretch: 1;
     }
 }
@@ -53,6 +48,7 @@ component DebugCardView inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
+            alignment: start;
             spacing: 3px;
 
             for field in root.card.fields-a: DebugFieldRow {
@@ -62,6 +58,7 @@ component DebugCardView inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
+            alignment: start;
             spacing: 3px;
 
             for field in root.card.fields-b: DebugFieldRow {
@@ -71,6 +68,7 @@ component DebugCardView inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
+            alignment: start;
             spacing: 3px;
 
             for field in root.card.fields-c: DebugFieldRow {
