@@ -15,7 +15,7 @@ pub mod pids;
 use alloc::string::String;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use crc::{CRC_32_ISCSI, Crc};
-use crate::macros::Format;
+use crate::macros::{DebugFields, Format};
 use postcard::heapless_v0_9::to_vec_crc32;
 use serde::{Deserialize, Serialize};
 use serde_encrypt::{
@@ -41,7 +41,7 @@ impl defmt::Format for Obd2Frame {
     fn format(&self, f: defmt::Formatter) {}
 }
 
-#[derive(Default, Debug, Format, PartialEq, Clone, Deserialize, Serialize)]
+#[derive(Default, Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct AcPid {
     #[cfg_attr(feature = "egui", egui_probe(range = -10.0..=55.0))]
@@ -72,7 +72,7 @@ pub struct AcPid {
     pub compressor_on: bool,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct BmsPid {
     #[cfg_attr(feature = "egui", egui_probe(range = 0.0..=40.0))]
@@ -99,33 +99,33 @@ pub struct BmsPid {
     pub motor_electric_rpm: f32,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct HybridDcDcPid {
     pub gear: i32,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct IceEnginePid {
     pub gear: i32,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct IceFuelRatePid {
     #[cfg_attr(feature = "egui", egui_probe(range = 0.0..=15.0))]
     pub fuel_rate: f32,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct IceTemperaturePid {
     #[cfg_attr(feature = "egui", egui_probe(range = 0.0..=120.0))]
     pub temperature: f32,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct IcuPid {
     pub bat_discharge_warning_first_event_milage: f32,
@@ -134,7 +134,7 @@ pub struct IcuPid {
     pub bat_discharge_warning_final_event_soc: u8,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct Icu2Pid {
     pub back_door_driver_side_open: bool,
@@ -164,13 +164,13 @@ impl Icu2Pid {
     }
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct Icu3Pid {
     pub on_board_charger_wakeup_output: bool,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct Icu1Smk {
     pub aux_battery_voltage_power_load: f32,
@@ -238,7 +238,7 @@ pub enum LcdEvent {
     Charging,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct TransaxlePid {
     pub gear: Gear,
@@ -248,14 +248,14 @@ pub struct TransaxlePid {
     pub clutch2_temp: f32,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct VehicleSpeedPid {
     #[cfg_attr(feature = "egui", egui_probe(range = 0..=180))]
     pub vehicle_speed: u8,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Default)]
+#[derive(Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Default)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]
 pub struct OnBoardChargerPid {
     pub ac_input_voltage_instant: f32,
@@ -276,7 +276,7 @@ pub struct OnBoardChargerPid {
     pub pfc1_current_sensor_offset: f32,
 }
 
-#[derive(Debug, Format, Clone, Deserialize, Serialize)]
+#[derive(Debug, Format, DebugFields, Clone, Deserialize, Serialize)]
 pub enum Pid {
     BmsPid(BmsPid),
     IceTemperaturePid(IceTemperaturePid),

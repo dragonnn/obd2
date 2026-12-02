@@ -18,6 +18,8 @@ pub use defmt::*;
 #[cfg(not(feature = "defmt"))]
 pub use types_macros::Format;
 
+pub use types_macros::DebugFields;
+
 #[cfg(all(not(feature = "defmt"), feature = "tracing"))]
 pub use tracing::{debug, error, info, trace, warn};
 

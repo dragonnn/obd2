@@ -1,9 +1,10 @@
-import { IconDisplay, IconSet } from "../icons.slint";
+import { IconDisplay, IconSet, Icon } from "../icons.slint";
 import { PowerMenu } from "power-menu.slint";
 import { SettingsMenu } from "settings-menu.slint";
+import { DebugPage, DebugCard } from "../debug/mod.slint";
 
 component MainMenuAction inherits Rectangle {
-    in property <bool> settings-icon;
+    in property <Icon> icon;
     in property <string> label;
     callback selected();
     private property <bool> highlight;
@@ -23,7 +24,7 @@ component MainMenuAction inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: 55px;
         size: 110px;
-        icon: root.settings-icon ? IconSet.Settings : IconSet.Power;
+        icon: root.icon;
         stroke: #f2f4f3;
         stroke-width: 4;
         absolute-stroke-width: true;
@@ -57,24 +58,34 @@ component MainMenuAction inherits Rectangle {
 
 component MainMenu inherits Rectangle {
     callback settings-selected();
+    callback debug-selected();
     callback power-selected();
 
     background: #000000;
 
     MainMenuAction {
-        x: root.width / 4 - self.width / 2;
+        x: root.width / 6 - self.width / 2;
         width: 230px;
         height: root.height;
-        settings-icon: true;
+        icon: IconSet.Settings;
         label: "Settings";
         selected => { root.settings-selected(); }
     }
 
     MainMenuAction {
-        x: root.width * 3 / 4 - self.width / 2;
+        x: root.width / 2 - self.width / 2;
         width: 230px;
         height: root.height;
-        settings-icon: false;
+        icon: IconSet.Bug;
+        label: "Debug";
+        selected => { root.debug-selected(); }
+    }
+
+    MainMenuAction {
+        x: root.width * 5 / 6 - self.width / 2;
+        width: 230px;
+        height: root.height;
+        icon: IconSet.Power;
         label: "Power";
         selected => { root.power-selected(); }
     }
@@ -83,6 +94,9 @@ component MainMenu inherits Rectangle {
 export component MenuPage inherits Rectangle {
     in-out property <bool> settings-menu-open: false;
     in-out property <bool> power-menu-open: false;
+    in-out property <bool> debug-menu-open: false;
+    in property <[DebugCard]> debug-cards;
+    in-out property <int> debug-index: 0;
     in-out property <int> brightness: 255;
     callback brightness-changed(value: int);
     callback restart-requested();
@@ -104,6 +118,7 @@ export component MenuPage inherits Rectangle {
 
         HorizontalLayout {
             property <length> resting-x: root.settings-menu-open || root.power-menu-open
+                || root.debug-menu-open
                 ? -root.width : 0px;
             property <length> swipe-offset;
             x: self.resting-x + self.swipe-offset;
@@ -123,9 +138,19 @@ export component MenuPage inherits Rectangle {
                 height: root.height;
                 settings-selected => {
                     root.power-menu-open = false;
+                    root.debug-menu-open = false;
                     root.settings-menu-open = true;
                 }
-                power-selected => { root.power-menu-open = true; }
+                power-selected => {
+                    root.settings-menu-open = false;
+                    root.debug-menu-open = false;
+                    root.power-menu-open = true;
+                }
+                debug-selected => {
+                    root.settings-menu-open = false;
+                    root.power-menu-open = false;
+                    root.debug-menu-open = true;
+                }
             }
 
             Rectangle {
@@ -147,6 +172,16 @@ export component MenuPage inherits Rectangle {
                     restart-requested => { root.restart-requested(); }
                     reboot-requested => { root.reboot-requested(); }
                     shutdown-requested => { root.shutdown-requested(); }
+                }
+
+                DebugPage {
+                    visible: root.debug-menu-open;
+                    width: parent.width;
+                    height: parent.height;
+                    is-open: root.debug-menu-open;
+                    cards: root.debug-cards;
+                    debug-index <=> root.debug-index;
+                    exited => { root.debug-menu-open = false; }
                 }
             }
         }

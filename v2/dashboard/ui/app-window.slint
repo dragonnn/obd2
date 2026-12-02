@@ -1,5 +1,6 @@
 import { MainObd2Dashboard } from "main-obd2-dashboard/mod.slint";
 import { MenuPage } from "menu/mod.slint";
+import { DebugCard } from "debug/mod.slint";
 
 export component AppWindow inherits Window {
     height: 262px;
@@ -30,8 +31,11 @@ export component AppWindow inherits Window {
     in-out property <bool> electric-on: false;
     in-out property <int> current-page: 0;
     in-out property <int> brightness: 255;
+    in property <[DebugCard]> debug-cards;
+    in-out property <int> debug-index: 0;
     private property <bool> settings-menu-open: false;
     private property <bool> power-menu-open: false;
+    in-out property <bool> debug-menu-open: false;
     callback brightness-changed(value: int);
     callback restart-requested();
     callback reboot-requested();
@@ -42,7 +46,7 @@ export component AppWindow inherits Window {
     swipe := SwipeGestureHandler {
         handle-swipe-left: root.current-page == 0;
         handle-swipe-right: root.current-page == 1
-            && !root.settings-menu-open && !root.power-menu-open;
+            && !root.settings-menu-open && !root.power-menu-open && !root.debug-menu-open;
 
         swiped => {
             if self.current-position.x < self.pressed-position.x - self.width / 4 {
@@ -97,6 +101,9 @@ export component AppWindow inherits Window {
                 height: root.height;
                 settings-menu-open <=> root.settings-menu-open;
                 power-menu-open <=> root.power-menu-open;
+                debug-menu-open <=> root.debug-menu-open;
+                debug-cards: root.debug-cards;
+                debug-index <=> root.debug-index;
                 brightness <=> root.brightness;
                 brightness-changed(value) => { root.brightness-changed(value); }
                 restart-requested => { root.restart-requested(); }
