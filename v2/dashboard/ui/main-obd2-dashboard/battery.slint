@@ -126,9 +126,9 @@ export component BatteryWidget inherits Rectangle {
 
         // SOC shares the metrics' width and sits in the gap between their rows.
         soc := Text {
-            x: parent.width - self.width - 7px;
+            x: parent.width - self.width - 23px;
             y: (parent.height - self.height) / 2 - 2px;
-            width: 85px;
+            width: 100px;
             height: 34px;
             text: "\{round(root.state-of-charge)}%";
             color: #dcfbe6;
@@ -139,7 +139,7 @@ export component BatteryWidget inherits Rectangle {
         }
 
         Text {
-            x: parent.width - self.width - 7px;
+            x: parent.width - self.width - 24px;
             y: soc.y + soc.height;
             width: 110px;
             height: 28px;
