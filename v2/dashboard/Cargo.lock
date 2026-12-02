@@ -2900,6 +2900,7 @@ dependencies = [
 name = "obd2"
 version = "0.1.0"
 dependencies = [
+ "heapless 0.9.4",
  "input",
  "lucide-slint",
  "lyra-protocol",
