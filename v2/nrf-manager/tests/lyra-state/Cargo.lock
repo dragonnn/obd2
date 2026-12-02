@@ -392,15 +392,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lyra-protocol"
-version = "0.1.0"
-dependencies = [
- "heapless 0.9.4",
- "postcard-rpc",
- "postcard-schema",
-]
-
-[[package]]
 name = "lyra-state-tests"
 version = "0.1.0"
 dependencies = [
@@ -410,8 +401,8 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "hsmc",
- "lyra-protocol",
  "postcard-rpc",
+ "protocol",
 ]
 
 [[package]]
@@ -524,6 +515,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "protocol"
+version = "0.1.0"
+dependencies = [
+ "heapless 0.9.4",
+ "postcard-rpc",
+ "postcard-schema",
 ]
 
 [[package]]

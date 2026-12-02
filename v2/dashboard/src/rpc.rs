@@ -8,7 +8,7 @@ use std::error::Error;
 use std::io;
 use std::time::Duration;
 
-use lyra_protocol::{HostAliveEndpoint, HostProbeTopic, ShutdownAckEndpoint, ShutdownRequestTopic};
+use protocol::{HostAliveEndpoint, HostProbeTopic, ShutdownAckEndpoint, ShutdownRequestTopic};
 use postcard_rpc::header::VarSeqKind;
 use postcard_rpc::host_client::{HostClient, HostErr, MultiSubRxError};
 use postcard_rpc::standard_icd::WireError;

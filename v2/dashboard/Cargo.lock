@@ -2705,15 +2705,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lyra-protocol"
-version = "0.1.0"
-dependencies = [
- "heapless 0.9.4",
- "postcard-rpc",
- "postcard-schema",
-]
-
-[[package]]
 name = "mach2"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3064,8 +3055,8 @@ dependencies = [
  "hsmc",
  "input",
  "lucide-slint",
- "lyra-protocol",
  "postcard-rpc",
+ "protocol",
  "signal-hook",
  "slint",
  "slint-build",
@@ -3807,6 +3798,15 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+
+[[package]]
+name = "protocol"
+version = "0.1.0"
+dependencies = [
+ "heapless 0.9.4",
+ "postcard-rpc",
+ "postcard-schema",
+]
 
 [[package]]
 name = "pulldown-cmark"

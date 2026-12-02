@@ -54,7 +54,7 @@ pub mod lyra {
     pub mod rpc {
         use std::sync::{Arc, Mutex};
 
-        use lyra_protocol::ControlId;
+        use protocol::ControlId;
         use postcard_rpc::{Topic, header::VarSeq};
 
         #[derive(Clone, Default)]

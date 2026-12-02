@@ -186,7 +186,7 @@ provided by the dispatcher. COBS provides framing, not a checksum; integrity
 checking remains a transport design item before relying on control messages.
 
 Shared endpoint definitions and wire types live in the small `no_std` crate
-[crates/lyra-protocol](crates/lyra-protocol). A separate crate is not required
+[crates/protocol](crates/protocol). A separate crate is not required
 by UART itself, but gives both programs one definition of their protocol,
 including endpoint keys and payload limits. Keep hardware drivers and handlers
 in their respective applications.
@@ -198,13 +198,13 @@ firmware and protocol crate pin upstream revision
 The released 0.12.1 adapter targets older versions. The adapter still needs
 Embassy sync 0.7 internally; the rest of this firmware keeps sync 0.8.
 
-For a Lyra client, add a path dependency on `lyra-protocol`, use the same
+For a Lyra client, add a path dependency on `protocol`, use the same
 `postcard-rpc` revision with its `use-std` and `cobs-serial` features, and run
 the following from a Tokio runtime. Replace the serial device path with
 Lyra's actual connection:
 
 ```rust
-use lyra_protocol::{EchoEndpoint, EchoPayload};
+use protocol::{EchoEndpoint, EchoPayload};
 use postcard_rpc::{
     header::VarSeqKind,
     host_client::HostClient,

@@ -11,7 +11,7 @@ OBD2_DASHBOARD_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS = \
 # Buildroot uses rsync -u, which skips edits with older source timestamps.
 # Follow it with a checksum sync without -u, also removing deleted sources.
 # Changed files get fresh mtimes so Cargo notices them; cache/stamps survive.
-OBD2_DASHBOARD_SHARED_CRATES = lyra-protocol hsmc types
+OBD2_DASHBOARD_SHARED_CRATES = protocol hsmc types
 define OBD2_DASHBOARD_SYNC_SOURCES
 	rsync -a --delete --chmod=u=rwX,go=rX \
 		$(OBD2_DASHBOARD_OVERRIDE_SRCDIR_RSYNC_EXCLUSIONS) \

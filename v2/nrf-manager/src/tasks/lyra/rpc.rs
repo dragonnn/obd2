@@ -4,7 +4,7 @@ use embassy_executor::Spawner;
 use embassy_nrf::buffered_uarte::{BufferedUarte, BufferedUarteRx, BufferedUarteTx};
 use embassy_sync_0_7::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::Timer;
-use lyra_protocol::{ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, ShutdownAckEndpoint};
+use protocol::{ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, ShutdownAckEndpoint};
 use postcard_rpc::{
     define_dispatch,
     header::VarHeader,
@@ -55,7 +55,7 @@ define_dispatch! {
     context: ();
 
     endpoints: {
-        list: lyra_protocol::ENDPOINTS;
+        list: protocol::ENDPOINTS;
         | EndpointTy          | kind     | handler      |
         | ----------          | ----     | -------      |
         | EchoEndpoint        | blocking | echo         |
@@ -63,14 +63,14 @@ define_dispatch! {
         | ShutdownAckEndpoint | async    | shutdown_ack |
     };
     topics_in: {
-        list: lyra_protocol::TOPICS_IN;
+        list: protocol::TOPICS_IN;
         | TopicTy | kind | handler |
         | ------- | ---- | ------- |
         // No Lyra-to-firmware topics are wired up yet. Add future OBD2 PID
         // streams here once the ignition-on path exists.
     };
     topics_out: {
-        list: lyra_protocol::TOPICS_OUT;
+        list: protocol::TOPICS_OUT;
     };
 }
 

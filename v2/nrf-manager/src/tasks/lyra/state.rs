@@ -1,7 +1,7 @@
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration as TimeDuration, Instant, Timer, with_timeout};
 use hsmc::{Duration, statechart};
-use lyra_protocol::{ControlId, HostProbeTopic, ShutdownRequestTopic};
+use protocol::{ControlId, HostProbeTopic, ShutdownRequestTopic};
 use postcard_rpc::header::VarSeq;
 
 use super::rpc::RpcSender;

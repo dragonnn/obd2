@@ -1077,15 +1077,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lyra-protocol"
-version = "0.1.0"
-dependencies = [
- "heapless 0.9.4",
- "postcard-rpc",
- "postcard-schema",
-]
-
-[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1174,12 +1165,12 @@ dependencies = [
  "heapless 0.9.4",
  "hsmc",
  "ieee802154",
- "lyra-protocol",
  "mcp251xfd",
  "num-integer",
  "panic-probe",
  "postcard-rpc",
  "profont",
+ "protocol",
  "rand 0.10.4",
  "static_cell",
  "statig",
@@ -1412,6 +1403,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "016681370a9dd6e7ddb4c1a959922fd59dc45e5ebaa5ff5b13090267898ced34"
 dependencies = [
  "embedded-graphics",
+]
+
+[[package]]
+name = "protocol"
+version = "0.1.0"
+dependencies = [
+ "heapless 0.9.4",
+ "postcard-rpc",
+ "postcard-schema",
 ]
 
 [[package]]
