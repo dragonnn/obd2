@@ -11,12 +11,14 @@ use tracing::info;
 use crate::can::obd2;
 use crate::rpc;
 
-pub fn start() -> Result<Runtime, Box<dyn Error>> {
+use crate::prelude::*;
+
+pub fn start(app_context: AppContext) -> Result<Runtime, Box<dyn Error>> {
     let runtime = Builder::new_multi_thread().enable_all().build()?;
 
-    runtime.spawn(async {
+    runtime.spawn(async move {
         tokio::spawn(rpc::start());
-        tokio::spawn(obd2::start());
+        tokio::spawn(obd2::start(app_context.clone()));
     });
     info!("tokio runtime started");
 

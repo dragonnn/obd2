@@ -11,7 +11,9 @@ slint::include_modules!();
 
 mod board;
 mod can;
+mod context;
 mod logging;
+mod prelude;
 mod rpc;
 mod runtime;
 mod wifi;
@@ -20,6 +22,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Install the process-wide logger first so every thread, including Slint
     // and the plain threads below, is traced from the start.
     tracing::subscriber::set_global_default(logging::subscriber())?;
+
+    let app_context = context::AppContext::new();
+
+    // Keep the runtime alive for the whole UI session; dropping it aborts RPC.
+    let _runtime = runtime::start(app_context.clone())?;
 
     board::configure_backend();
     board::touch_install();
@@ -60,8 +67,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     ui.on_brightness_changed(board::write_brightness);
 
-    // Keep the runtime alive for the whole UI session; dropping it aborts RPC.
-    let _runtime = runtime::start()?;
     ui.run()?;
 
     Ok(())

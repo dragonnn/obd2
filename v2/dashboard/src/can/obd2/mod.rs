@@ -28,6 +28,7 @@ mod charging;
 mod ignition_on;
 mod request;
 
+use crate::prelude::*;
 use request::{MESSAGE_BUFFER_SIZE, Obd2Error};
 
 pub const INTERFACE: &str = "can0";
@@ -35,11 +36,9 @@ pub const INTERFACE: &str = "can0";
 /// Reconnect delay after the service stops.
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
-pub async fn start() {
-    log_link();
-
+pub async fn start(app_context: AppContext) {
     loop {
-        match serve().await {
+        match serve(app_context.clone()).await {
             Ok(()) => debug!(interface = INTERFACE, "OBD2 service stopped"),
             Err(error) => warn!(interface = INTERFACE, %error, "OBD2 service failed"),
         }
@@ -47,7 +46,7 @@ pub async fn start() {
     }
 }
 
-async fn serve() -> Result<(), Box<dyn Error>> {
+async fn serve(app_context: AppContext) -> Result<(), Box<dyn Error>> {
     let socket = CanSocket::open(INTERFACE)?;
 
     // Error frames are not delivered unless the socket asks for them, and they
@@ -58,32 +57,15 @@ async fn serve() -> Result<(), Box<dyn Error>> {
 
     info!(interface = INTERFACE, "OBD2 socket open");
 
-    let ctx = Obd2Context { obd2: Obd2::new(socket) };
+    let ctx = Obd2Context {
+        obd2: Obd2::new(socket),
+        app_context,
+    };
     let mut machine = Obd2State::new(ctx);
     machine.run().await?;
     // `into_context()` still works after the run loop exits cleanly.
     let _ctx = machine.into_context();
     Ok(())
-}
-
-/// Log what the kernel reports about the interface. This shows once at startup
-/// that the link really is Classical CAN at the expected bitrate, and keeps
-/// netlink read failures non-fatal so a missing report never stops the socket.
-fn log_link() {
-    let Ok(interface) = CanInterface::open(INTERFACE) else {
-        warn!(interface = INTERFACE, "Could not query the CAN interface");
-        return;
-    };
-
-    let bitrate = interface.bit_rate().ok().flatten().unwrap_or_default();
-    let fd = interface
-        .ctrlmodes()
-        .ok()
-        .flatten()
-        .is_some_and(|modes| modes.has_mode(socketcan::CanCtrlMode::Fd));
-    let state = interface.state().ok().flatten();
-
-    info!(interface = INTERFACE, bitrate, fd, ?state, "CAN link");
 }
 
 pub struct Obd2 {
@@ -133,7 +115,9 @@ impl Obd2 {
     }
 
     pub async fn handle_type<P: PidTrait + 'static>(&mut self) -> bool {
-        if !self.obd2_pid_errors.is_empty() && self.obd2_pid_errors.iter().all(|(_, errors)| *errors >= 10) {
+        if !self.obd2_pid_errors.is_empty()
+            && self.obd2_pid_errors.iter().all(|(_, errors)| *errors >= 10)
+        {
             warn!("too many errors, clearing errors");
             self.obd2_pid_errors.clear();
         }
@@ -182,7 +166,9 @@ impl Obd2 {
                 error!(pid = pid_type, "clearing errors for PID after cooldown");
                 errors = 0;
             }
-            self.obd2_pid_errors_periods.insert(type_id, Instant::now()).ok();
+            self.obd2_pid_errors_periods
+                .insert(type_id, Instant::now())
+                .ok();
         }
 
         self.obd2_pid_errors.insert(type_id, errors).ok();
@@ -227,6 +213,7 @@ pub enum Obd2Event {
 
 pub struct Obd2Context {
     obd2: Obd2,
+    app_context: AppContext,
 }
 
 statechart! {

@@ -9,7 +9,7 @@ test = false
 doctest = false
 
 [[bin]]
-name = "nrf-manager"
+name = "manager"
 test = false
 
 [[test]]

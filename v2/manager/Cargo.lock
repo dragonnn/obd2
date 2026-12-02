@@ -1077,6 +1077,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "manager"
+version = "0.1.0"
+dependencies = [
+ "byte",
+ "cortex-m",
+ "cortex-m-rt",
+ "defmt 1.2.0",
+ "defmt-rtt",
+ "embassy-embedded-hal",
+ "embassy-executor",
+ "embassy-futures",
+ "embassy-nrf",
+ "embassy-sync 0.7.2",
+ "embassy-sync 0.8.0",
+ "embassy-time",
+ "embedded-alloc",
+ "embedded-can",
+ "embedded-graphics",
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "embedded-hal-bus",
+ "embedded-io 0.7.1",
+ "embedded-io-async 0.7.0",
+ "embedded-test",
+ "epdsi",
+ "heapless 0.9.4",
+ "hsmc",
+ "ieee802154",
+ "mcp251xfd",
+ "num-integer",
+ "panic-probe",
+ "postcard-rpc",
+ "profont",
+ "protocol",
+ "rand 0.10.4",
+ "static_cell",
+ "statig",
+ "types",
+]
+
+[[package]]
 name = "matchers"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1135,47 +1176,6 @@ name = "nb"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d5439c4ad607c3c23abf66de8c8bf57ba8adcd1f129e699851a6e43935d339d"
-
-[[package]]
-name = "nrf-manager"
-version = "0.1.0"
-dependencies = [
- "byte",
- "cortex-m",
- "cortex-m-rt",
- "defmt 1.2.0",
- "defmt-rtt",
- "embassy-embedded-hal",
- "embassy-executor",
- "embassy-futures",
- "embassy-nrf",
- "embassy-sync 0.7.2",
- "embassy-sync 0.8.0",
- "embassy-time",
- "embedded-alloc",
- "embedded-can",
- "embedded-graphics",
- "embedded-hal 1.0.0",
- "embedded-hal-async",
- "embedded-hal-bus",
- "embedded-io 0.7.1",
- "embedded-io-async 0.7.0",
- "embedded-test",
- "epdsi",
- "heapless 0.9.4",
- "hsmc",
- "ieee802154",
- "mcp251xfd",
- "num-integer",
- "panic-probe",
- "postcard-rpc",
- "profont",
- "protocol",
- "rand 0.10.4",
- "static_cell",
- "statig",
- "types",
-]
 
 [[package]]
 name = "nrf-pac"

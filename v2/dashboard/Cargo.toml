@@ -21,8 +21,8 @@ board-kms = [
 ]
 
 [dependencies]
-slint = { version = "1.18.0", default-features = false }
-signal-hook = "0.4.4"
+slint = { version = "1.19.1", default-features = false }
+signal-hook = "0.4.6"
 input = { version = "0.10.0", optional = true }
 
 tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
@@ -38,9 +38,11 @@ postcard-rpc = { git = "https://github.com/jamesmunns/postcard-rpc.git", rev = "
 socketcan = { version = "4.0.0", features = ["tokio"] }
 heapless = "0.9.4"
 
+dashmap = "6.2.1"
+
 [build-dependencies]
 slint-build = "1.18.0"
-lucide-slint = "1.46.0"
+lucide-slint = "1.85.0"
 
 [profile.release]
 codegen-units = 1
