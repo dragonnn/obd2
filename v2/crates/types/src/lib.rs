@@ -202,6 +202,31 @@ pub enum Gear {
     U,
 }
 
+impl Gear {
+    /// Numeric gear for the dashboard selector (D1–D6); P, R and unknown are 0.
+    pub fn number(&self) -> i32 {
+        match self {
+            Gear::D1 => 1,
+            Gear::D2 => 2,
+            Gear::D3 => 3,
+            Gear::D4 => 4,
+            Gear::D5 => 5,
+            Gear::D6 => 6,
+            Gear::PN | Gear::R | Gear::U => 0,
+        }
+    }
+
+    /// Gear selector mode: "P", "R" or "D".
+    pub fn mode_str(&self) -> &'static str {
+        match self {
+            Gear::PN => "P",
+            Gear::R => "R",
+            Gear::D1 | Gear::D2 | Gear::D3 | Gear::D4 | Gear::D5 | Gear::D6 => "D",
+            Gear::U => "P",
+        }
+    }
+}
+
 #[derive(
     Debug, Format, PartialEq, Clone, Copy, strum::IntoStaticStr, Deserialize, Serialize, Default,
 )]

@@ -17,6 +17,15 @@ export component MainObd2Dashboard inherits Rectangle {
     in property <float> humidity;
     in property <float> ac-compressor-temperature;
     in property <bool> ac-compressor-running;
+    in property <float> state-of-charge;
+    in property <float> pack-voltage;
+    in property <float> average-cell-voltage;
+    in property <float> cell-voltage-deviation;
+    in property <float> minimum-temperature;
+    in property <float> maximum-temperature;
+    in property <float> auxiliary-voltage;
+    in property <bool> ice-on;
+    in property <bool> electric-on;
 
     background: #000000;
 
@@ -26,6 +35,7 @@ export component MainObd2Dashboard inherits Rectangle {
         humidity: root.humidity;
         ac-compressor-temperature: root.ac-compressor-temperature;
         ac-compressor-running: root.ac-compressor-running;
+        auxiliary-voltage: root.auxiliary-voltage;
     }
 
     DrivingDashboard {
@@ -48,12 +58,12 @@ export component MainObd2Dashboard inherits Rectangle {
         width: 249px;
         height: 144px;
 
-        state-of-charge: 76;
-        pack-voltage: 357.2;
-        average-cell-voltage: 3.82;
-        cell-voltage-deviation: 20;
-        minimum-temperature: 18;
-        maximum-temperature: 24;
+        state-of-charge: root.state-of-charge;
+        pack-voltage: root.pack-voltage;
+        average-cell-voltage: root.average-cell-voltage;
+        cell-voltage-deviation: root.cell-voltage-deviation;
+        minimum-temperature: root.minimum-temperature;
+        maximum-temperature: root.maximum-temperature;
     }
 
     EnergyFlow {
@@ -77,7 +87,7 @@ export component MainObd2Dashboard inherits Rectangle {
         y: 20px;
         width: 190px;
         height: parent.height / 2 - 32px;
-        ice-on: false;
-        electric-on: true;
+        ice-on: root.ice-on;
+        electric-on: root.electric-on;
     }
 }

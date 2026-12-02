@@ -16,6 +16,7 @@ mod logging;
 mod prelude;
 mod rpc;
 mod runtime;
+mod ui;
 mod wifi;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -71,6 +72,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         board::spawn_system_action("system shutdown", "/sbin/poweroff", &[]);
     });
     ui.on_brightness_changed(board::write_brightness);
+
+    // Keep the feed future alive until the end of the UI session.
+    let _ui_feed = ui::bind_obd2_to_ui(app_context.clone(), &ui);
 
     ui.run()?;
 

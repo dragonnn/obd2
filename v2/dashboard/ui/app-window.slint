@@ -19,6 +19,15 @@ export component AppWindow inherits Window {
     in-out property <float> humidity: 64;
     in-out property <float> ac-compressor-temperature: 7;
     in-out property <bool> ac-compressor-running: true;
+    in-out property <float> state-of-charge: 0;
+    in-out property <float> pack-voltage: 0;
+    in-out property <float> average-cell-voltage: 0;
+    in-out property <float> cell-voltage-deviation: 0;
+    in-out property <float> minimum-temperature: 0;
+    in-out property <float> maximum-temperature: 0;
+    in-out property <float> auxiliary-voltage: 0;
+    in-out property <bool> ice-on: false;
+    in-out property <bool> electric-on: false;
     in-out property <int> current-page: 0;
     in-out property <int> brightness: 255;
     private property <bool> settings-menu-open: false;
@@ -72,6 +81,15 @@ export component AppWindow inherits Window {
                 humidity: root.humidity;
                 ac-compressor-temperature: root.ac-compressor-temperature;
                 ac-compressor-running: root.ac-compressor-running;
+                state-of-charge: root.state-of-charge;
+                pack-voltage: root.pack-voltage;
+                average-cell-voltage: root.average-cell-voltage;
+                cell-voltage-deviation: root.cell-voltage-deviation;
+                minimum-temperature: root.minimum-temperature;
+                maximum-temperature: root.maximum-temperature;
+                auxiliary-voltage: root.auxiliary-voltage;
+                ice-on: root.ice-on;
+                electric-on: root.electric-on;
             }
 
             MenuPage {
