@@ -17,25 +17,6 @@ struct Simulator {
 
 type SharedSimulator = Arc<Mutex<Simulator>>;
 
-// The shared PID codecs use defmt on the firmware. The host logs via env_logger.
-#[defmt::global_logger]
-struct DiscardDefmt;
-
-// SAFETY: The logger keeps no state and discards all output.
-unsafe impl defmt::Logger for DiscardDefmt {
-    fn acquire() {}
-    unsafe fn flush() {}
-    unsafe fn release() {}
-    unsafe fn write(_bytes: &[u8]) {}
-}
-
-defmt::timestamp!("");
-
-#[defmt::panic_handler]
-fn defmt_panic() -> ! {
-    panic!("Unexpected panic in the shared PID codec");
-}
-
 #[tokio::main]
 async fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();

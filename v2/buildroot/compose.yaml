@@ -15,5 +15,5 @@ services:
       - ./buildroot:/project/buildroot:ro
       - ./device:/project/device:ro
       - ../dashboard:/project/dashboard:ro
-      - ../nrf-manager/crates/lyra-protocol:/project/nrf-manager/crates/lyra-protocol:ro
+      - ../crates:/project/crates:ro
       - ./patches:/project/patches:ro

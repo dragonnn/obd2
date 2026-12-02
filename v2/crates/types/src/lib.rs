@@ -1,5 +1,7 @@
-#![no_std]
-#![feature(trivial_bounds)]
+#![cfg_attr(not(feature = "std"), no_std)]
+// The defmt `Format` derives hit `String: Format` bounds that only nightly
+// accepts; std consumers build without defmt and stay on stable toolchains.
+#![cfg_attr(feature = "defmt", feature(trivial_bounds))]
 
 extern crate alloc;
 

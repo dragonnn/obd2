@@ -1,65 +1,22 @@
-//! OBD2 bus access on `can0`.
-//!
-//! The `S14can0` init script already brings the interface up as Classical CAN
-//! at 500 kbit/s with automatic bus-off recovery, so this module only opens a
-//! raw socket on top of it. A raw socket carries single CAN frames; the
-//! ISO 15765-2 (ISO-TP) segmentation that OBD-II diagnostics use on top of
-//! those frames is handled by [`Obd2::request`], ported from the nRF manager.
+//! ISO 15765-2 (ISO-TP) request/response on top of the raw CAN socket,
+//! ported from the nRF manager's `Obd2::request`.
 
-use std::error::Error;
 use std::io;
-use std::time::Duration;
 
-use socketcan::id::ERR_MASK_ALL;
-use socketcan::nl::CanInterface;
-use socketcan::tokio::CanSocket;
-use socketcan::{CanFrame, EmbeddedFrame, Id, SocketOptions};
+use socketcan::{CanFrame, EmbeddedFrame, Id};
 
-const INTERFACE: &str = "can0";
-const RECONNECT_DELAY: Duration = Duration::from_secs(1);
+use super::Obd2;
+
 /// Longest ISO-TP message the reassembly buffer accepts, same size as the
 /// nRF manager's `heapless::Vec<u8, 4095>`.
-const MESSAGE_BUFFER_SIZE: usize = 4095;
-
-pub async fn start() {
-    log_link();
-
-    loop {
-        match serve().await {
-            Ok(()) => debug!(interface = INTERFACE, "CAN connection closed"),
-            Err(error) => warn!(interface = INTERFACE, %error, "CAN disconnected"),
-        }
-        tokio::time::sleep(RECONNECT_DELAY).await;
-    }
-}
-
-async fn serve() -> Result<(), Box<dyn Error>> {
-    let socket = CanSocket::open(INTERFACE)?;
-
-    // Error frames are not delivered unless the socket asks for them, and they
-    // are what report bus-off and the error counters.
-    if let Err(error) = socket.set_error_mask(ERR_MASK_ALL) {
-        warn!(interface = INTERFACE, %error, "Could not enable CAN error frames");
-    }
-
-    info!(interface = INTERFACE, "CAN socket open");
-
-    Obd2::new(socket).run().await
-}
-
-pub struct Obd2 {
-    socket: CanSocket,
-    obd2_message_buffer: heapless::Vec<u8, MESSAGE_BUFFER_SIZE>,
-}
+pub(super) const MESSAGE_BUFFER_SIZE: usize = 4095;
 
 #[derive(Debug)]
 pub enum Obd2Error {
-    #[allow(dead_code)] // surfaced once callers handle request failures
     Can(io::Error),
-    #[allow(dead_code)] // used once the PID parsing is ported
     Parse,
     DataNotFound,
-    #[allow(dead_code)] // used once the PID parsing is ported
+    #[allow(dead_code)] // kept from the upstream error enum, not constructed yet
     FrameToShort,
 }
 
@@ -69,35 +26,27 @@ impl From<io::Error> for Obd2Error {
     }
 }
 
+impl std::fmt::Display for Obd2Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Can(error) => write!(f, "CAN error: {error}"),
+            Self::Parse => write!(f, "PID response could not be parsed"),
+            Self::DataNotFound => write!(f, "no data found in the response"),
+            Self::FrameToShort => write!(f, "response frame too short"),
+        }
+    }
+}
+
+impl std::error::Error for Obd2Error {}
+
 impl Obd2 {
-    pub fn new(socket: CanSocket) -> Self {
-        Self {
-            socket,
-            obd2_message_buffer: heapless::Vec::new(),
-        }
-    }
-
-    /// Drain the bus and log what arrives until the socket fails.
-    pub async fn run(&mut self) -> Result<(), Box<dyn Error>> {
-        loop {
-            match self.socket.read_frame().await? {
-                CanFrame::Error(frame) => {
-                    let error = frame.into_error();
-                    warn!(interface = INTERFACE, %error, "CAN bus error");
-                }
-                frame => debug!(interface = INTERFACE, "{:X}", frame),
-            }
-        }
-    }
-
     /// Send one OBD-II request and return the ISO-TP reassembled response.
     ///
     /// Ported from the nRF manager's `Obd2::request`. The MCP2518 FIFO resets
     /// become a drain of the kernel receive queue, and the polled GPIO
     /// interrupt becomes an awaited read: the socket wakes us on every frame,
     /// so the idle timeouts of the MCU port are not needed.
-    #[allow(dead_code)] // called once the PID state machine is ported
-    pub async fn request(&mut self, request: &CanFrame) -> Result<&[u8], Obd2Error> {
+    pub(super) async fn request(&mut self, request: &CanFrame) -> Result<&[u8], Obd2Error> {
         // Drop frames left over from earlier requests, the closest equivalent
         // of the MCU's reset_rx_fifo/reset_tx_fifo pair.
         loop {
@@ -220,24 +169,4 @@ impl Obd2 {
             Err(Obd2Error::DataNotFound)
         }
     }
-}
-
-/// Log what the kernel reports about the interface. This shows once at startup
-/// that the link really is Classical CAN at the expected bitrate, and keeps
-/// netlink read failures non-fatal so a missing report never stops the socket.
-fn log_link() {
-    let Ok(interface) = CanInterface::open(INTERFACE) else {
-        warn!(interface = INTERFACE, "Could not query the CAN interface");
-        return;
-    };
-
-    let bitrate = interface.bit_rate().ok().flatten().unwrap_or_default();
-    let fd = interface
-        .ctrlmodes()
-        .ok()
-        .flatten()
-        .is_some_and(|modes| modes.has_mode(socketcan::CanCtrlMode::Fd));
-    let state = interface.state().ok().flatten();
-
-    info!(interface = INTERFACE, bitrate, fd, ?state, "CAN link");
 }

@@ -1897,7 +1897,12 @@ dependencies = [
  "serde",
  "serde-encrypt",
  "strum",
+ "types-macros",
 ]
+
+[[package]]
+name = "types-macros"
+version = "0.1.0"
 
 [[package]]
 name = "unicase"

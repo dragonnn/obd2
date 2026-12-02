@@ -22,6 +22,10 @@ embedded-can = "0.4.1"
 [features]
 default = ["defmt"]
 defmt = ["dep:defmt"]
+# std consumers (dashboard, simulator): propagates to serde-encrypt, whose
+# default-features = false otherwise builds serde_cbor without std, which
+# breaks against serde >= 1.0.22x when serde's std is on elsewhere.
+std = ["serde-encrypt/std"]
 tracing = ["dep:tracing"]
 id_modem = []
 id_obd2dashboard = []

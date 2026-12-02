@@ -15,10 +15,7 @@ notify = "6.1.1"
 notify-debouncer-full = "0.3.1"
 modular-bitfield = "0.11.2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-defmt = "1.2"
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui-probe = "0.14"
 embedded-can = "0.4.1"
-# serde-encrypt depends on serde_cbor without std, but this host enables serde/std.
-serde_cbor = "0.11.2"
-types = { path = "../types", features = ["egui"] }
+types = { path = "../crates/types", default-features = false, features = ["egui", "std"] }
