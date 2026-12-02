@@ -1,4 +1,5 @@
-use defmt::*;
+#[allow(unused_imports)] // `Format` is only referenced through the derive in some builds
+use crate::macros::*;
 
 pub use crate::IceTemperaturePid;
 use crate::{

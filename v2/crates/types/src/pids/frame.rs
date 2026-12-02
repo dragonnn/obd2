@@ -70,6 +70,7 @@ impl Frame for CanFrame {
     }
 }
 
+#[cfg(feature = "defmt")]
 impl defmt::Format for CanFrame {
     fn format(&self, fmt: defmt::Formatter) {
         let id = match self.id {

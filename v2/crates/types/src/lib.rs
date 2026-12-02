@@ -3,12 +3,17 @@
 
 extern crate alloc;
 
+// `#[macro_use]` textually scopes the `macro_rules!` defined in `macros`
+// (the no-op log stand-ins and `unwrap!`) crate-wide; the `pub use`
+// re-exports there reach call sites through their `use crate::macros::*;`.
+#[macro_use]
+pub mod macros;
 pub mod pids;
 
 use alloc::string::String;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use crc::{CRC_32_ISCSI, Crc};
-use defmt::Format;
+use crate::macros::Format;
 use postcard::heapless_v0_9::to_vec_crc32;
 use serde::{Deserialize, Serialize};
 use serde_encrypt::{
@@ -21,7 +26,7 @@ pub static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 mod serializer;
 
 static CRC: Crc<u32> = Crc::<u32>::new(&CRC_32_ISCSI);
-static SHARED_KEY: &[u8; 32] = include_bytes!("../../shared_key.bin");
+static SHARED_KEY: &[u8; 32] = include_bytes!("../shared_key.bin");
 
 #[derive(Default, Debug, PartialEq, Clone, Deserialize, Serialize)]
 pub struct Obd2Frame {
@@ -29,6 +34,7 @@ pub struct Obd2Frame {
     pub data: alloc::vec::Vec<u8>,
 }
 
+#[cfg(feature = "defmt")]
 impl defmt::Format for Obd2Frame {
     fn format(&self, f: defmt::Formatter) {}
 }
