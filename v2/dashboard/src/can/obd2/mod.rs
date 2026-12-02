@@ -21,6 +21,7 @@ use socketcan::id::ERR_MASK_ALL;
 use socketcan::nl::CanInterface;
 use socketcan::tokio::CanSocket;
 use socketcan::{EmbeddedFrame, SocketOptions};
+use types::Pid;
 use types::PidError;
 use types::pids::PidTrait;
 
@@ -36,9 +37,9 @@ pub const INTERFACE: &str = "can0";
 /// Reconnect delay after the service stops.
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
-pub async fn start(app_context: AppContext) {
+pub async fn start(app_context: AppContext, obd2_pids_refreshed: watch::Sender<()>) {
     loop {
-        match serve(app_context.clone()).await {
+        match serve(app_context.clone(), obd2_pids_refreshed.clone()).await {
             Ok(()) => debug!(interface = INTERFACE, "OBD2 service stopped"),
             Err(error) => warn!(interface = INTERFACE, %error, "OBD2 service failed"),
         }
@@ -46,7 +47,10 @@ pub async fn start(app_context: AppContext) {
     }
 }
 
-async fn serve(app_context: AppContext) -> Result<(), Box<dyn Error>> {
+async fn serve(
+    app_context: AppContext,
+    obd2_pids_refreshed: watch::Sender<()>,
+) -> Result<(), Box<dyn Error>> {
     let socket = CanSocket::open(INTERFACE)?;
 
     // Error frames are not delivered unless the socket asks for them, and they
@@ -60,6 +64,7 @@ async fn serve(app_context: AppContext) -> Result<(), Box<dyn Error>> {
     let ctx = Obd2Context {
         obd2: Obd2::new(socket),
         app_context,
+        obd2_pids_refreshed,
     };
     let mut machine = Obd2State::new(ctx);
     machine.run().await?;
@@ -114,7 +119,7 @@ impl Obd2 {
         Ok(pid)
     }
 
-    pub async fn handle_type<P: PidTrait + 'static>(&mut self) -> bool {
+    pub async fn handle_type<P: PidTrait + 'static>(&mut self) -> Option<Pid> {
         if !self.obd2_pid_errors.is_empty()
             && self.obd2_pid_errors.iter().all(|(_, errors)| *errors >= 10)
         {
@@ -127,7 +132,7 @@ impl Obd2 {
             if !self.obd2_pid_periods_disable {
                 if let Some(last_time) = self.obd2_pid_periods.get(&type_id).copied() {
                     if last_time.elapsed() < period {
-                        return true;
+                        return None;
                     }
                 }
                 self.obd2_pid_periods.insert(type_id, Instant::now()).ok();
@@ -135,17 +140,14 @@ impl Obd2 {
         }
         let mut errors = self.obd2_pid_errors.get(&type_id).copied().unwrap_or(0);
         let pid_type = std::any::type_name::<P>();
-        let mut ret = false;
+        let mut outcome = None;
         if errors < 10 {
             match tokio::time::timeout(P::timeout(), self.request_type::<P>()).await {
                 Ok(Ok(pid_result)) => {
-                    // The parsed value is not consumed by the UI yet, same as
-                    // upstream where the event is dropped as well.
-                    let _pid_event = pid_result.into_event();
+                    outcome = Some(pid_result.into_event());
 
                     tokio::time::sleep(Duration::from_millis(25)).await;
                     errors = 0;
-                    ret = true;
                 }
                 Ok(Err(error)) => {
                     error!(pid = pid_type, ?error, "error requesting PID");
@@ -157,7 +159,6 @@ impl Obd2 {
                 }
             }
         } else {
-            ret = true;
             let cooldown_elapsed = match self.obd2_pid_errors_periods.get(&type_id) {
                 Some(last_time) => last_time.elapsed() > P::errors_timeout(),
                 None => true,
@@ -172,7 +173,7 @@ impl Obd2 {
         }
 
         self.obd2_pid_errors.insert(type_id, errors).ok();
-        ret
+        outcome
     }
 
     /// The kernel owns the CAN link on Linux, so there is no controller
@@ -214,6 +215,16 @@ pub enum Obd2Event {
 pub struct Obd2Context {
     obd2: Obd2,
     app_context: AppContext,
+    obd2_pids_refreshed: watch::Sender<()>,
+}
+
+impl Obd2Context {
+    /// Polls `P` and, on a fresh value, replaces it in the shared PID set.
+    async fn poll<P: PidTrait + 'static>(&mut self) {
+        if let Some(pid) = self.obd2.handle_type::<P>().await {
+            self.app_context.replace_obd2_pid(pid);
+        }
+    }
 }
 
 statechart! {

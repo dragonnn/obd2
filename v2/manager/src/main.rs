@@ -6,16 +6,16 @@ extern crate defmt;
 
 use byte::TryWrite;
 use defmt::*;
+use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_nrf::{
     Peri, bind_interrupts, peripherals, radio,
     wdt::{Config, Watchdog, WatchdogHandle},
 };
 use embassy_time::{Duration, Timer};
-use ieee802154::mac::FooterMode;
-use ieee802154::mac::FrameSerDesContext;
-use nrf_manager::board;
-use {defmt_rtt as _, panic_probe as _};
+use ieee802154::mac::{FooterMode, FrameSerDesContext};
+use manager::board;
+use panic_probe as _;
 
 mod prelude;
 mod tasks;
@@ -40,9 +40,7 @@ impl Wdg {
         let (_wdt, [handle, handle2]) = match Watchdog::try_new(wdt, config) {
             Ok(x) => x,
             Err(_) => {
-                defmt::error!(
-                    "watchdog already active with wrong config, waiting for it to timeout..."
-                );
+                defmt::error!("watchdog already active with wrong config, waiting for it to timeout...");
                 loop {
                     Timer::after(Duration::from_millis(100)).await;
                 }

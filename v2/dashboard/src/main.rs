@@ -23,10 +23,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     // and the plain threads below, is traced from the start.
     tracing::subscriber::set_global_default(logging::subscriber())?;
 
-    let app_context = context::AppContext::new();
+    let (
+        app_context,
+        context::AppContextHandles {
+            obd2_pids_refreshed,
+        },
+    ) = context::AppContext::new();
 
     // Keep the runtime alive for the whole UI session; dropping it aborts RPC.
-    let _runtime = runtime::start(app_context.clone())?;
+    let _runtime = runtime::start(app_context.clone(), obd2_pids_refreshed)?;
 
     board::configure_backend();
     board::touch_install();

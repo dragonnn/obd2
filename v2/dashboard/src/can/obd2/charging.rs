@@ -7,15 +7,14 @@ impl super::Obd2StateChargingActions for super::Obd2StateActionContext<'_> {
     async fn read(&mut self) {
         self.obd2.clear_pid_errors();
 
-        let mut ret = true;
-        ret = self.obd2.handle_type::<types::pids::BmsPid>().await && ret;
-        ret = self.obd2.handle_type::<types::pids::IceTemperaturePid>().await && ret;
-        ret = self.obd2.handle_type::<types::pids::IcuPid>().await && ret;
-        ret = self.obd2.handle_type::<types::pids::Icu2Pid>().await && ret;
-        ret = self.obd2.handle_type::<types::pids::Icu3Pid>().await && ret;
-        ret = self.obd2.handle_type::<types::pids::OnBoardChargerPid>().await && ret;
-        ret = self.obd2.handle_type::<types::pids::Icu1Smk>().await && ret;
+        self.poll::<types::pids::BmsPid>().await;
+        self.poll::<types::pids::IceTemperaturePid>().await;
+        self.poll::<types::pids::IcuPid>().await;
+        self.poll::<types::pids::Icu2Pid>().await;
+        self.poll::<types::pids::Icu3Pid>().await;
+        self.poll::<types::pids::OnBoardChargerPid>().await;
+        self.poll::<types::pids::Icu1Smk>().await;
 
-        info!("charging read result: {:?}", ret);
+        let _ = self.obd2_pids_refreshed.send(());
     }
 }

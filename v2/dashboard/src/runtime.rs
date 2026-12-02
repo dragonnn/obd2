@@ -13,12 +13,15 @@ use crate::rpc;
 
 use crate::prelude::*;
 
-pub fn start(app_context: AppContext) -> Result<Runtime, Box<dyn Error>> {
+pub fn start(
+    app_context: AppContext,
+    obd2_pids_refreshed: watch::Sender<()>,
+) -> Result<Runtime, Box<dyn Error>> {
     let runtime = Builder::new_multi_thread().enable_all().build()?;
 
     runtime.spawn(async move {
         tokio::spawn(rpc::start());
-        tokio::spawn(obd2::start(app_context.clone()));
+        tokio::spawn(obd2::start(app_context.clone(), obd2_pids_refreshed));
     });
     info!("tokio runtime started");
 

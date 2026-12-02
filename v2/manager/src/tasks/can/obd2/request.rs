@@ -1,6 +1,6 @@
 use embedded_can::{Frame, Id};
+use manager::board::CanError;
 use mcp251xfd::ReceivedFrame;
-use nrf_manager::board::CanError;
 use types::pids::CanFrame;
 
 use crate::tasks::can::obd2::Obd2Error;
