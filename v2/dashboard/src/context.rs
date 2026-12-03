@@ -5,7 +5,7 @@ use tokio::sync::{Mutex, watch};
 
 use types::{Pid, PidKind};
 
-use crate::can::obd2::Obd2Event;
+use crate::can::obd2::{Obd2Event, Obd2PidSets};
 
 #[derive(Clone)]
 pub struct AppContext {
@@ -14,7 +14,7 @@ pub struct AppContext {
 
     pub obd2_pids_events: mpsc::UnboundedSender<Obd2Event>,
 
-    pub obd2_pid_debug: Arc<Mutex<Option<(Pid, Vec<Vec<u16>>)>>>,
+    pub obd2_pid_debug: Arc<Mutex<Option<(Pid, Vec<Vec<u8>>)>>>,
 }
 
 pub struct AppContextHandles {
@@ -55,9 +55,8 @@ impl AppContext {
     }
 
     pub fn select_obd2_debug_pid(&self, pid: PidKind) {
-        self.obd2_pids_events
-            .send(Obd2Event::SelectSet(crate::can::obd2::Obd2PidSets::Debug(
-                pid,
-            )));
+        let _ = self
+            .obd2_pids_events
+            .send(Obd2Event::SelectSet(Obd2PidSets::Debug(pid)));
     }
 }

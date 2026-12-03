@@ -46,7 +46,11 @@ impl Obd2 {
     /// become a drain of the kernel receive queue, and the polled GPIO
     /// interrupt becomes an awaited read: the socket wakes us on every frame,
     /// so the idle timeouts of the MCU port are not needed.
-    pub(super) async fn request(&mut self, request: &CanFrame) -> Result<&[u8], Obd2Error> {
+    pub(super) async fn request(
+        &mut self,
+        request: &CanFrame,
+        mut raw_frames: Option<&mut Vec<Vec<u8>>>,
+    ) -> Result<&[u8], Obd2Error> {
         // Drop frames left over from earlier requests, the closest equivalent
         // of the MCU's reset_rx_fifo/reset_tx_fifo pair.
         loop {
@@ -100,6 +104,10 @@ impl Obd2 {
             if payload.is_empty() {
                 continue;
             }
+            if let Some(frames) = raw_frames.as_deref_mut() {
+                frames.push(payload.to_vec());
+            }
+
             // Keep the eight-byte input used by the existing ISO-TP parser.
             let mut data = [0; 8];
             data[..payload.len()].copy_from_slice(payload);

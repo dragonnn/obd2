@@ -36,6 +36,7 @@ types = { path = "../crates/types", default-features = false, features = ["id_ob
 postcard-rpc = { git = "https://github.com/jamesmunns/postcard-rpc.git", rev = "2469ebc614108ac2ab68d923d50c8da4c9f3e91d", default-features = false, features = ["use-std", "cobs-serial"] }
 
 socketcan = { version = "4.0.0", features = ["tokio"] }
+strum = { version = "0.28", default-features = false }
 heapless = "0.9.4"
 
 dashmap = "6.2.1"

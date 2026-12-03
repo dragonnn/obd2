@@ -1,6 +1,7 @@
+use types::pids::PidTrait;
 use types::{PidKind, pids};
 
-use super::{Obd2Event, Obd2PidSets};
+use super::{Obd2Context, Obd2Event, Obd2PidSets};
 
 #[derive(Default)]
 pub struct DebugContext {
@@ -19,22 +20,30 @@ impl super::Obd2StateDebugActions for super::Obd2StateDebugActionContext<'_> {
     async fn read(&mut self) {
         if let Some(pid) = self.local.pid {
             match pid {
-                PidKind::BmsPid => self.poll::<pids::BmsPid>().await,
-                PidKind::IceTemperaturePid => self.poll::<pids::IceTemperaturePid>().await,
-                PidKind::IceFuelRatePid => self.poll::<pids::IceFuelRatePid>().await,
-                PidKind::VehicleSpeedPid => self.poll::<pids::VehicleSpeedPid>().await,
-                PidKind::AcPid => self.poll::<pids::AcPid>().await,
-                PidKind::HybridDcDcPid => self.poll::<pids::HybridDcDcPid>().await,
-                PidKind::IcuPid => self.poll::<pids::IcuPid>().await,
-                PidKind::Icu2Pid => self.poll::<pids::Icu2Pid>().await,
-                PidKind::Icu3Pid => self.poll::<pids::Icu3Pid>().await,
-                PidKind::Icu1Smk => self.poll::<pids::Icu1Smk>().await,
-                PidKind::IceEnginePid => self.poll::<pids::IceEnginePid>().await,
-                PidKind::TransaxlePid => self.poll::<pids::TransaxlePid>().await,
-                PidKind::OnBoardChargerPid => self.poll::<pids::OnBoardChargerPid>().await,
+                PidKind::BmsPid => self.poll_debug::<pids::BmsPid>().await,
+                PidKind::IceTemperaturePid => self.poll_debug::<pids::IceTemperaturePid>().await,
+                PidKind::IceFuelRatePid => self.poll_debug::<pids::IceFuelRatePid>().await,
+                PidKind::VehicleSpeedPid => self.poll_debug::<pids::VehicleSpeedPid>().await,
+                PidKind::AcPid => self.poll_debug::<pids::AcPid>().await,
+                PidKind::HybridDcDcPid => self.poll_debug::<pids::HybridDcDcPid>().await,
+                PidKind::IcuPid => self.poll_debug::<pids::IcuPid>().await,
+                PidKind::Icu2Pid => self.poll_debug::<pids::Icu2Pid>().await,
+                PidKind::Icu3Pid => self.poll_debug::<pids::Icu3Pid>().await,
+                PidKind::Icu1Smk => self.poll_debug::<pids::Icu1Smk>().await,
+                PidKind::IceEnginePid => self.poll_debug::<pids::IceEnginePid>().await,
+                PidKind::TransaxlePid => self.poll_debug::<pids::TransaxlePid>().await,
+                PidKind::OnBoardChargerPid => self.poll_debug::<pids::OnBoardChargerPid>().await,
             }
         }
+    }
+}
 
-        let _ = self.obd2_pids_refreshed.send(());
+impl Obd2Context {
+    async fn poll_debug<P: PidTrait + 'static>(&mut self) {
+        let mut frames = Vec::new();
+        if let Some(pid) = self.obd2.handle_type::<P>(Some(&mut frames)).await {
+            *self.app_context.obd2_pid_debug.lock().await = Some((pid, frames));
+            let _ = self.obd2_pids_refreshed.send(());
+        }
     }
 }

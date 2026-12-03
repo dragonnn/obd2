@@ -20,6 +20,7 @@ use socketcan::id::ERR_MASK_ALL;
 use socketcan::nl::CanInterface;
 use socketcan::tokio::CanSocket;
 use socketcan::{EmbeddedFrame, SocketOptions};
+use strum::IntoEnumIterator;
 use types::PidError;
 use types::pids::PidTrait;
 use types::{Pid, PidKind};
@@ -130,18 +131,24 @@ impl Obd2 {
         self.obd2_pid_errors_periods.clear();
     }
 
-    pub async fn request_type<P: PidTrait>(&mut self) -> Result<P, Obd2Error> {
+    async fn request_type<P: PidTrait>(
+        &mut self,
+        raw_frames: Option<&mut Vec<Vec<u8>>>,
+    ) -> Result<P, Obd2Error> {
         let request = P::request();
         let request =
             socketcan::CanFrame::new(request.id(), request.data()).ok_or(Obd2Error::Parse)?;
 
-        let obd2_data = self.request(&request).await?;
+        let obd2_data = self.request(&request, raw_frames).await?;
 
         let pid = P::from_bytes(obd2_data)?;
         Ok(pid)
     }
 
-    pub async fn handle_type<P: PidTrait + 'static>(&mut self) -> Option<Pid> {
+    async fn handle_type<P: PidTrait + 'static>(
+        &mut self,
+        raw_frames: Option<&mut Vec<Vec<u8>>>,
+    ) -> Option<Pid> {
         if !self.obd2_pid_errors.is_empty()
             && self.obd2_pid_errors.iter().all(|(_, errors)| *errors >= 10)
         {
@@ -164,7 +171,7 @@ impl Obd2 {
         let pid_type = std::any::type_name::<P>();
         let mut outcome = None;
         if errors < 10 {
-            match tokio::time::timeout(P::timeout(), self.request_type::<P>()).await {
+            match tokio::time::timeout(P::timeout(), self.request_type::<P>(raw_frames)).await {
                 Ok(Ok(pid_result)) => {
                     outcome = Some(pid_result.into_event());
 
@@ -221,7 +228,6 @@ impl From<PidError> for Obd2Error {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // wired once a producer of PID-set events exists
 pub enum Obd2PidSets {
     IgnitionOn,
     Charging,
@@ -229,8 +235,21 @@ pub enum Obd2PidSets {
     None,
 }
 
+impl IntoEnumIterator for Obd2PidSets {
+    type Iterator = std::vec::IntoIter<Self>;
+
+    fn iter() -> Self::Iterator {
+        // Expand Debug into one selection per PID kind.
+        [Self::IgnitionOn, Self::Charging]
+            .into_iter()
+            .chain(PidKind::iter().map(Self::Debug))
+            .chain([Self::None])
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+}
+
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // wired once a producer of PID-set events exists
 pub enum Obd2Event {
     SelectSet(Obd2PidSets),
 }
@@ -244,7 +263,7 @@ pub struct Obd2Context {
 impl Obd2Context {
     /// Polls `P` and, on a fresh value, replaces it in the shared PID set.
     async fn poll<P: PidTrait + 'static>(&mut self) {
-        if let Some(pid) = self.obd2.handle_type::<P>().await {
+        if let Some(pid) = self.obd2.handle_type::<P>(None).await {
             self.app_context.replace_obd2_pid(pid);
         }
     }

@@ -1,4 +1,7 @@
-// Debug page: one card per read PID, swiped through horizontally.
+import "fonts/IBMPlexMono-Regular.ttf";
+import { ScrollView } from "std-widgets.slint";
+
+// Debug page: one card per PID kind, swiped through horizontally.
 // Swiping right on the first card or left on the last one exits back to the menu.
 
 export struct DebugField {
@@ -11,6 +14,9 @@ export struct DebugCard {
     fields-a: [DebugField],
     fields-b: [DebugField],
     fields-c: [DebugField],
+    raw-frames-a: string,
+    raw-frames-b: string,
+    raw-frames-c: string,
 }
 
 component DebugFieldRow inherits HorizontalLayout {
@@ -35,63 +41,88 @@ component DebugFieldRow inherits HorizontalLayout {
     }
 }
 
+component RawFrameColumn inherits Text {
+    color: #e8ecea;
+    font-family: "IBM Plex Mono";
+    font-size: 16px;
+    vertical-alignment: top;
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+}
+
 component DebugCardView inherits Rectangle {
     in property <DebugCard> card;
 
     background: transparent;
     clip: true;
 
-    HorizontalLayout {
+    VerticalLayout {
         padding-left: 13px;
         padding-right: 13px;
-        spacing: 24px;
+        spacing: 6px;
 
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: start;
-            spacing: 3px;
+        fields-scroll := ScrollView {
+            min-height: 0px;
+            horizontal-scrollbar-policy: always-off;
+            mouse-drag-pan-enabled: true;
+            content-width: self.visible-width;
+            content-height: fields.preferred-height;
 
-            for field in root.card.fields-a: DebugFieldRow {
-                field: field;
+            fields := HorizontalLayout {
+                width: fields-scroll.visible-width;
+                height: self.preferred-height;
+                spacing: 24px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    spacing: 3px;
+
+                    for field in root.card.fields-a: DebugFieldRow {
+                        field: field;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    spacing: 3px;
+
+                    for field in root.card.fields-b: DebugFieldRow {
+                        field: field;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    spacing: 3px;
+
+                    for field in root.card.fields-c: DebugFieldRow {
+                        field: field;
+                    }
+                }
             }
         }
 
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: start;
-            spacing: 3px;
+        if root.card.raw-frames-a != "": HorizontalLayout {
+            vertical-stretch: 0;
+            spacing: 24px;
 
-            for field in root.card.fields-b: DebugFieldRow {
-                field: field;
-            }
-        }
-
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: start;
-            spacing: 3px;
-
-            for field in root.card.fields-c: DebugFieldRow {
-                field: field;
-            }
+            raw-a := RawFrameColumn { text: root.card.raw-frames-a; }
+            raw-b := RawFrameColumn { text: root.card.raw-frames-b; }
+            raw-c := RawFrameColumn { text: root.card.raw-frames-c; }
         }
     }
 }
 
 export component DebugPage inherits Rectangle {
     in property <[DebugCard]> cards;
-    in property <bool> is-open;
     in-out property <int> debug-index: 0;
     callback exited();
 
     background: #000000;
-
-    // Re-entering always starts at the first card.
-    changed is-open => {
-        if root.is-open {
-            root.debug-index = 0;
-        }
-    }
 
     VerticalLayout {
         padding-top: 8px;

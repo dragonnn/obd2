@@ -3045,6 +3045,7 @@ dependencies = [
  "slint",
  "slint-build",
  "socketcan",
+ "strum",
  "syslog-tracing",
  "tokio",
  "tracing",

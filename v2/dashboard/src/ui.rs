@@ -1,8 +1,10 @@
 use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
-use types::Pid;
+use strum::IntoEnumIterator;
+use types::{Pid, PidKind};
 
+use crate::can::obd2::{Obd2Event, Obd2PidSets};
 use crate::context::AppContext;
 use crate::{AppWindow, DebugCard, DebugField};
 
@@ -16,17 +18,40 @@ use crate::{AppWindow, DebugCard, DebugField};
 /// The returned handle owns the future: keep it alive for as long as the UI
 /// should stay fed.
 pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
+    let debug_kinds: Rc<[PidKind]> = Obd2PidSets::iter()
+        .filter_map(|set| match set {
+            Obd2PidSets::Debug(kind) => Some(kind),
+            _ => None,
+        })
+        .collect();
+    let debug_model = Rc::new(VecModel::from(
+        debug_kinds
+            .iter()
+            .map(|kind| DebugCard {
+                name: format!("{kind:?}").into(),
+                ..DebugCard::default()
+            })
+            .collect::<Vec<_>>(),
+    ));
+    ui.set_debug_cards(ModelRc::from(Rc::clone(&debug_model)));
+
+    let selection_context = app_context.clone();
+    let selection_kinds = Rc::clone(&debug_kinds);
+    ui.on_debug_selection_changed(move |index| {
+        if index < 0 {
+            let _ = selection_context
+                .obd2_pids_events
+                .send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn));
+        } else if let Some(&kind) = selection_kinds.get(index as usize) {
+            selection_context.select_obd2_debug_pid(kind);
+        }
+    });
+
     let weak = ui.as_weak();
     // Own the receiver so `changed()` tracks the seen version across rounds.
     let mut refreshed = app_context.obd2_pids_refreshed.clone();
-    let pids = app_context.obd2_pids;
-
     slint::spawn_local(async move {
         let mut state = UiState::default();
-        // The debug card model, kept alive between rounds so we can update
-        // single rows instead of replacing the whole model.
-        let debug_model: Rc<VecModel<DebugCard>> = Rc::new(VecModel::default());
-        let mut debug_names: Option<Vec<&'static str>> = None;
         loop {
             if refreshed.changed().await.is_err() {
                 break; // the OBD2 loop is gone; nothing more will arrive
@@ -34,31 +59,20 @@ pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHa
             let Some(ui) = weak.upgrade() else {
                 break; // the window was destroyed
             };
-            for pid in pids.iter() {
-                apply(&ui, &pid, &mut state);
-            }
             if ui.get_debug_menu_open() {
-                // Sorted by name: DashSet order is arbitrary and would shuffle
-                // the cards between rounds.
-                let mut sorted: Vec<Pid> = pids.iter().map(|p| p.clone()).collect();
-                sorted.sort_by_key(|p| p.debug_name());
-                let names: Vec<&'static str> = sorted.iter().map(|p| p.debug_name()).collect();
-                if debug_names.as_deref() != Some(&names[..]) {
-                    // The set changed (or the page just opened): full rebuild.
-                    debug_model.set_vec(sorted.iter().map(debug_card).collect::<Vec<_>>());
-                    if debug_names.is_none() {
-                        ui.set_debug_cards(ModelRc::from(Rc::clone(&debug_model)));
-                    }
-                    debug_names = Some(names);
-                } else {
-                    // Same cards: only the visible one needs fresh values.
-                    let index = ui.get_debug_index() as usize;
-                    if let Some(card) = sorted.get(index) {
-                        debug_model.set_row_data(index, debug_card(card));
-                    }
+                let latest = app_context.obd2_pid_debug.lock().await;
+                let index = ui.get_debug_index() as usize;
+                if ui.get_debug_menu_open()
+                    && let Some((pid, frames)) = latest.as_ref()
+                    && debug_kinds.get(index) == Some(&PidKind::from(pid))
+                {
+                    debug_model.set_row_data(index, debug_card(pid, frames));
                 }
-            } else {
-                debug_names = None; // force a rebuild when the page reopens
+                continue;
+            }
+
+            for pid in app_context.obd2_pids.iter() {
+                apply(&ui, &pid, &mut state);
             }
             // Values derived from several PIDs at once, like the old
             // dashboard: average fuel burn and the motor icons.
@@ -91,7 +105,7 @@ struct UiState {
 /// One card for one PID. Field names and values come from the `DebugFields`
 /// derive, so new PID fields show up here without any mapping code. The
 /// fields are split into thirds across the card's three columns.
-fn debug_card(pid: &Pid) -> DebugCard {
+fn debug_card(pid: &Pid, frames: &[Vec<u8>]) -> DebugCard {
     let fields: Vec<DebugField> = pid
         .debug_fields()
         .into_iter()
@@ -109,8 +123,28 @@ fn debug_card(pid: &Pid) -> DebugCard {
                 .unwrap_or_default(),
         ))
     };
+    let raw_column = |offset| {
+        frames
+            .iter()
+            .skip(offset)
+            .step_by(3)
+            .map(|frame| {
+                frame
+                    .iter()
+                    .map(|byte| format!("{byte:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into()
+    };
+
     DebugCard {
         name: pid.debug_name().into(),
+        raw_frames_a: raw_column(0),
+        raw_frames_b: raw_column(1),
+        raw_frames_c: raw_column(2),
         fields_a: column(0..per_column),
         fields_b: column(per_column..per_column * 2),
         fields_c: column(per_column * 2..fields.len()),

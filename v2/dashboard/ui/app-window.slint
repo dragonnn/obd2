@@ -36,6 +36,8 @@ export component AppWindow inherits Window {
     private property <bool> settings-menu-open: false;
     private property <bool> power-menu-open: false;
     in-out property <bool> debug-menu-open: false;
+    private property <int> active-debug-index: root.debug-menu-open ? root.debug-index : -1;
+    callback debug-selection-changed(index: int);
     callback brightness-changed(value: int);
     callback restart-requested();
     callback reboot-requested();
@@ -43,7 +45,12 @@ export component AppWindow inherits Window {
 
     background: #000000;
 
+    changed active-debug-index => {
+        root.debug-selection-changed(root.active-debug-index);
+    }
+
     swipe := SwipeGestureHandler {
+        enabled: !root.debug-menu-open;
         handle-swipe-left: root.current-page == 0;
         handle-swipe-right: root.current-page == 1
             && !root.settings-menu-open && !root.power-menu-open && !root.debug-menu-open;

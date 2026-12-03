@@ -106,6 +106,7 @@ export component MenuPage inherits Rectangle {
     background: #000000;
 
     menu-swipe := SwipeGestureHandler {
+        enabled: !root.debug-menu-open;
         handle-swipe-right: (root.settings-menu-open || root.power-menu-open)
             && !settings.brightness-adjusting;
 
@@ -149,6 +150,7 @@ export component MenuPage inherits Rectangle {
                 debug-selected => {
                     root.settings-menu-open = false;
                     root.power-menu-open = false;
+                    root.debug-index = 0;
                     root.debug-menu-open = true;
                 }
             }
@@ -178,7 +180,6 @@ export component MenuPage inherits Rectangle {
                     visible: root.debug-menu-open;
                     width: parent.width;
                     height: parent.height;
-                    is-open: root.debug-menu-open;
                     cards: root.debug-cards;
                     debug-index <=> root.debug-index;
                     exited => { root.debug-menu-open = false; }
