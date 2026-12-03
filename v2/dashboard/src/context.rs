@@ -1,13 +1,15 @@
 use dashmap::DashSet;
 use std::sync::Arc;
-use tokio::sync::watch;
+use tokio::sync::{Mutex, watch};
 
-use types::Pid;
+use types::{Pid, PidKind};
 
 #[derive(Clone)]
 pub struct AppContext {
     pub obd2_pids: Arc<DashSet<Pid>>,
     pub obd2_pids_refreshed: Arc<watch::Receiver<()>>,
+
+    pub obd2_pid_debug_select: Arc<Mutex<Option<PidKind>>>,
 }
 
 pub struct AppContextHandles {
@@ -26,6 +28,8 @@ impl AppContext {
             Self {
                 obd2_pids: Arc::new(DashSet::new()),
                 obd2_pids_refreshed: Arc::new(obd2_pids_refreshed_rx),
+
+                obd2_pid_debug_select: Arc::new(Mutex::new(None)),
             },
             handles,
         )

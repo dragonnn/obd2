@@ -21,11 +21,12 @@ use socketcan::id::ERR_MASK_ALL;
 use socketcan::nl::CanInterface;
 use socketcan::tokio::CanSocket;
 use socketcan::{EmbeddedFrame, SocketOptions};
-use types::Pid;
 use types::PidError;
 use types::pids::PidTrait;
+use types::{Pid, PidKind};
 
 mod charging;
+mod debug;
 mod ignition_on;
 mod request;
 
@@ -203,6 +204,7 @@ impl From<PidError> for Obd2Error {
 pub enum Obd2PidSets {
     IgnitionOn,
     Charging,
+    Debug(PidKind),
     None,
 }
 
@@ -236,6 +238,7 @@ statechart! {
         on(SelectSet(Obd2PidSets::IgnitionOn)) => IgnitionOn;
         on(SelectSet(Obd2PidSets::Charging)) => Charging;
         on(SelectSet(Obd2PidSets::None)) => Sleep;
+        on(SelectSet(Obd2PidSets::Debug(_))) => Debug;
 
         state Sleep {
             entry: on_enter;
@@ -247,6 +250,11 @@ statechart! {
         }
 
         state Charging {
+            entry: on_enter;
+            on(every Duration::from_secs(1)) => read;
+        }
+
+        state Debug {
             entry: on_enter;
             on(every Duration::from_secs(1)) => read;
         }

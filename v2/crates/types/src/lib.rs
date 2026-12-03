@@ -12,16 +12,17 @@ extern crate alloc;
 pub mod macros;
 pub mod pids;
 
+use crate::macros::{DebugFields, Format};
 use alloc::string::String;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use crc::{CRC_32_ISCSI, Crc};
-use crate::macros::{DebugFields, Format};
 use postcard::heapless_v0_9::to_vec_crc32;
 use serde::{Deserialize, Serialize};
 use serde_encrypt::{
     EncryptedMessage, serialize::impls::PostcardSerializer, shared_key::SharedKey,
     traits::SerdeEncryptSharedKey,
 };
+use strum::{EnumDiscriminants, EnumIter};
 
 pub static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
@@ -276,7 +277,11 @@ pub struct OnBoardChargerPid {
     pub pfc1_current_sensor_offset: f32,
 }
 
-#[derive(Debug, Format, DebugFields, Clone, Deserialize, Serialize)]
+#[derive(
+    Debug, Format, DebugFields, Clone, Deserialize, Serialize, EnumDiscriminants, EnumIter,
+)]
+#[strum_discriminants(name(PidKind))]
+#[strum_discriminants(derive(EnumIter))]
 pub enum Pid {
     BmsPid(BmsPid),
     IceTemperaturePid(IceTemperaturePid),
