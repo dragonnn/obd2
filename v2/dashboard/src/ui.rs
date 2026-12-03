@@ -18,7 +18,7 @@ use crate::{AppWindow, DebugCard, DebugField};
 pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
     let weak = ui.as_weak();
     // Own the receiver so `changed()` tracks the seen version across rounds.
-    let mut refreshed = (*app_context.obd2_pids_refreshed).clone();
+    let mut refreshed = app_context.obd2_pids_refreshed.clone();
     let pids = app_context.obd2_pids;
 
     slint::spawn_local(async move {
@@ -42,8 +42,7 @@ pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHa
                 // the cards between rounds.
                 let mut sorted: Vec<Pid> = pids.iter().map(|p| p.clone()).collect();
                 sorted.sort_by_key(|p| p.debug_name());
-                let names: Vec<&'static str> =
-                    sorted.iter().map(|p| p.debug_name()).collect();
+                let names: Vec<&'static str> = sorted.iter().map(|p| p.debug_name()).collect();
                 if debug_names.as_deref() != Some(&names[..]) {
                     // The set changed (or the page just opened): full rebuild.
                     debug_model.set_vec(sorted.iter().map(debug_card).collect::<Vec<_>>());
@@ -104,7 +103,10 @@ fn debug_card(pid: &Pid) -> DebugCard {
     let per_column = fields.len().div_ceil(3);
     let column = |range: std::ops::Range<usize>| {
         ModelRc::new(VecModel::from(
-            fields.get(range).map(<[DebugField]>::to_vec).unwrap_or_default(),
+            fields
+                .get(range)
+                .map(<[DebugField]>::to_vec)
+                .unwrap_or_default(),
         ))
     };
     DebugCard {

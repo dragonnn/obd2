@@ -28,11 +28,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         app_context,
         context::AppContextHandles {
             obd2_pids_refreshed,
+            obd2_pids_events,
         },
     ) = context::AppContext::new();
 
     // Keep the runtime alive for the whole UI session; dropping it aborts RPC.
-    let _runtime = runtime::start(app_context.clone(), obd2_pids_refreshed)?;
+    let _runtime = runtime::start(app_context.clone(), obd2_pids_refreshed, obd2_pids_events)?;
 
     board::configure_backend();
     board::touch_install();

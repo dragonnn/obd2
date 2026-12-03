@@ -9,6 +9,7 @@ use tokio::runtime::{Builder, Runtime};
 use tracing::info;
 
 use crate::can::obd2;
+use crate::can::obd2::Obd2Event;
 use crate::rpc;
 
 use crate::prelude::*;
@@ -16,12 +17,17 @@ use crate::prelude::*;
 pub fn start(
     app_context: AppContext,
     obd2_pids_refreshed: watch::Sender<()>,
+    obd2_pids_events: mpsc::UnboundedReceiver<Obd2Event>,
 ) -> Result<Runtime, Box<dyn Error>> {
     let runtime = Builder::new_multi_thread().enable_all().build()?;
 
     runtime.spawn(async move {
         tokio::spawn(rpc::start());
-        tokio::spawn(obd2::start(app_context.clone(), obd2_pids_refreshed));
+        tokio::spawn(obd2::start(
+            app_context.clone(),
+            obd2_pids_refreshed,
+            obd2_pids_events,
+        ));
     });
     info!("tokio runtime started");
 

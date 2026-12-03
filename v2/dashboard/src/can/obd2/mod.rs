@@ -8,8 +8,7 @@
 //! The physical sleep/wake of the MCU's MCP2518 has no socketcan equivalent
 //! (the kernel owns the link), so those are log-only stubs for now.
 //!
-//! `Obd2Event::SelectSet` is not wired to anything yet — the machine sits in
-//! `Sleep` until a producer for the PID-set events is added.
+//! PID-set selections from the dashboard are forwarded to the running state machine.
 
 use std::any::TypeId;
 use std::error::Error;
@@ -38,9 +37,19 @@ pub const INTERFACE: &str = "can0";
 /// Reconnect delay after the service stops.
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
-pub async fn start(app_context: AppContext, obd2_pids_refreshed: watch::Sender<()>) {
+pub async fn start(
+    app_context: AppContext,
+    obd2_pids_refreshed: watch::Sender<()>,
+    mut obd2_pids_events: mpsc::UnboundedReceiver<Obd2Event>,
+) {
     loop {
-        match serve(app_context.clone(), obd2_pids_refreshed.clone()).await {
+        match serve(
+            app_context.clone(),
+            obd2_pids_refreshed.clone(),
+            &mut obd2_pids_events,
+        )
+        .await
+        {
             Ok(()) => debug!(interface = INTERFACE, "OBD2 service stopped"),
             Err(error) => warn!(interface = INTERFACE, %error, "OBD2 service failed"),
         }
@@ -51,6 +60,7 @@ pub async fn start(app_context: AppContext, obd2_pids_refreshed: watch::Sender<(
 async fn serve(
     app_context: AppContext,
     obd2_pids_refreshed: watch::Sender<()>,
+    obd2_pids_events: &mut mpsc::UnboundedReceiver<Obd2Event>,
 ) -> Result<(), Box<dyn Error>> {
     let socket = CanSocket::open(INTERFACE)?;
 
@@ -68,9 +78,20 @@ async fn serve(
         obd2_pids_refreshed,
     };
     let mut machine = Obd2State::new(ctx);
-    machine.run().await?;
-    // `into_context()` still works after the run loop exits cleanly.
-    let _ctx = machine.into_context();
+    let sender = machine.sender();
+    let run = machine.run();
+    tokio::pin!(run);
+
+    let result = loop {
+        tokio::select! {
+            result = &mut run => break result,
+            event = obd2_pids_events.recv() => match event {
+                Some(event) => sender.send(event)?,
+                None => break run.await,
+            },
+        }
+    };
+    result?;
     Ok(())
 }
 
@@ -255,6 +276,7 @@ statechart! {
         }
 
         state Debug {
+            local: debug::DebugContext;
             entry: on_enter;
             on(every Duration::from_secs(1)) => read;
         }
