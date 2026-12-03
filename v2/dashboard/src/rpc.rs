@@ -8,10 +8,10 @@ use std::error::Error;
 use std::io;
 use std::time::Duration;
 
-use protocol::{HostAliveEndpoint, HostProbeTopic, ShutdownAckEndpoint, ShutdownRequestTopic};
 use postcard_rpc::header::VarSeqKind;
 use postcard_rpc::host_client::{HostClient, HostErr, MultiSubRxError};
 use postcard_rpc::standard_icd::WireError;
+use protocol::{HostAliveEndpoint, HostProbeTopic, ShutdownAckEndpoint, ShutdownRequestTopic};
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
 
@@ -72,7 +72,7 @@ async fn answer(
                     continue;
                 };
                 match timeout(REPLY_TIMEOUT, client.send_resp::<HostAliveEndpoint>(&id)).await {
-                    Ok(Ok(())) => debug!(id, "Answered host probe"),
+                    Ok(Ok(())) => trace!(id, "Answered host probe"),
                     Ok(Err(HostErr::Closed)) | Err(_) => {
                         warn!(id, "Could not answer host probe");
                     }

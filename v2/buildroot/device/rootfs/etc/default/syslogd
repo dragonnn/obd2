@@ -1,2 +1,2 @@
-# Keep persistent logs bounded on the SD card.
-SYSLOGD_ARGS="-O /var/log/messages -s 128 -b 2"
+# Keep persistent logs bounded on the SD card and forward a copy over UDP.
+SYSLOGD_ARGS="-O /var/log/messages -s 128 -b 2 -L -R 192.168.90.114:5514"

@@ -9,8 +9,7 @@ use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
 const IDENT: &CStr = c"obd2";
 
 pub(crate) fn subscriber() -> impl Subscriber + Send + Sync + 'static {
-    let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("obd2=info,obd2::rpc=debug"));
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("obd2=info"));
 
     // Keep stderr alongside syslog so the console still shows progress when the
     // dashboard starts before the syslog daemon is reachable.
