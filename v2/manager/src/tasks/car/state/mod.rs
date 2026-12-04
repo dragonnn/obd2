@@ -32,6 +32,7 @@ statechart! {
         }
 
         state IgnitionOff {
+            local: ignition_off::IgnitionOffContext;
             entry: on_enter;
             on(IgnitionOn) => IgnitionOn;
             on(Obd2Pid(pid: Pid)) => pid;
