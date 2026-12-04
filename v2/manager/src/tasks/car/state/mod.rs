@@ -4,7 +4,9 @@ use types::Pid;
 
 use crate::prelude::*;
 
-#[derive(Debug, Clone)]
+mod ignition_off;
+
+#[derive(Debug, Clone, Format)]
 pub enum CarEvent {
     IgnitionOn,
     IgnitionOff,
@@ -32,6 +34,7 @@ statechart! {
         state IgnitionOff {
             entry: on_enter;
             on(IgnitionOn) => IgnitionOn;
+            on(Obd2Pid(pid: Pid)) => pid;
         }
 
         state IgnitionOn {
@@ -41,22 +44,8 @@ statechart! {
     }
 }
 
-impl CarIgnitionOffActions for CarActionContext<'_> {
-    async fn on_enter(&mut self) {
-        // In a real firmware this might `radio.start_rx().await` or
-        // `display.flush().await` — actions are `async fn` under the
-        // embassy feature so peripheral calls can run inline.
-        info!("ignition off enter");
-        self.lyra_event_sender.send(LyraEvent::PowerOff).await.ok();
-        self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOff)).await.ok();
-    }
-}
-
 impl CarIgnitionOnActions for CarActionContext<'_> {
     async fn on_enter(&mut self) {
-        // In a real firmware this might `radio.start_rx().await` or
-        // `display.flush().await` — actions are `async fn` under the
-        // embassy feature so peripheral calls can run inline.
         info!("ignition on enter");
         self.lyra_event_sender.send(LyraEvent::PowerOn).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn)).await.ok();
