@@ -6,7 +6,10 @@ use embedded_can::{Frame as _, Id};
 use heapless::index_map::{Entry, FnvIndexMap};
 use hsmc::{Duration, statechart};
 use mcp251xfd::{Frame, ReceivedFrame};
-use types::{PidError, pids::CanFrame};
+use types::{
+    PidError,
+    pids::{CanFrame, PidTrait},
+};
 
 mod charging;
 mod ignition_off;
@@ -81,7 +84,7 @@ impl Obd2 {
         self.obd2_pid_errors_periods.clear();
     }
 
-    pub async fn request_type<P: types::pids::PidTrait>(&mut self) -> Result<P, Obd2Error> {
+    pub async fn request_type<P: PidTrait>(&mut self) -> Result<P, Obd2Error> {
         let request = P::request();
 
         let obd2_data = self.request(&request).await?;
@@ -90,7 +93,7 @@ impl Obd2 {
         Ok(pid)
     }
 
-    pub async fn handle_type<P: types::pids::PidTrait + 'static>(&mut self) -> bool {
+    pub async fn handle_type<P: PidTrait + 'static>(&mut self) -> Result<Option<P>, Obd2Error> {
         if !self.obd2_pid_errors.is_empty() && self.obd2_pid_errors.iter().all(|(_, errors)| *errors >= 10) {
             warn!("too many errors, clearing errors");
             self.obd2_pid_errors.clear();
@@ -101,7 +104,7 @@ impl Obd2 {
             if !self.obd2_pid_periods_disable {
                 if let Some(last_time) = self.obd2_pid_periods.get(&type_id).map(|time| *time) {
                     if Duration::from(last_time.elapsed()) < period {
-                        return true;
+                        return Ok(None);
                     }
                 }
                 self.obd2_pid_periods.insert(type_id, Instant::now()).ok();
@@ -109,16 +112,14 @@ impl Obd2 {
         }
         let mut errors = self.obd2_pid_errors.get(&type_id).map(|errors| *errors).unwrap_or(0);
         let pid_type = core::any::type_name::<P>();
-        let mut ret = false;
+        let mut ret = Err(Obd2Error::DataNotFound);
         if errors < 10 {
             let timeout = embassy_time::Duration::try_from(P::timeout()).expect("PID timeout is too large");
             match with_timeout(timeout, self.request_type::<P>()).await {
                 Ok(Ok(pid_result)) => {
-                    let pid_result = pid_result.into_event();
-
                     embassy_time::Timer::after(embassy_time::Duration::from_millis(25)).await;
                     errors = 0;
-                    ret = true;
+                    ret = Ok(Some(pid_result));
                 }
                 Ok(Err(e)) => {
                     error!("error requesting PID {=str}: {}", pid_type, e);
@@ -130,7 +131,7 @@ impl Obd2 {
                 }
             }
         } else {
-            ret = true;
+            ret = Ok(None);
             let last_time =
                 self.obd2_pid_errors_periods.get(&type_id).map(|time| *time).unwrap_or(Instant::from_millis(0));
             if Duration::from(last_time.elapsed()) > P::errors_timeout() {
@@ -178,6 +179,26 @@ pub enum Obd2Event {
 
 pub struct Obd2Context {
     obd2: Obd2,
+
+    car_event_sender: CarSender,
+}
+
+impl Obd2Context {
+    async fn read_pid<P: PidTrait + 'static>(&mut self) -> bool {
+        match self.obd2.handle_type::<P>().await {
+            Ok(Some(pid)) => {
+                self.car_event_sender.send(CarEvent::Obd2Pid(pid.into_event())).await.ok();
+                true
+            }
+            Ok(None) => true,
+            Err(_) => false,
+        }
+    }
+
+    async fn send_pid_set_results(&self, all_ok: bool, any_ok: bool) {
+        self.car_event_sender.send(CarEvent::Obd2PidSetResultAll(all_ok)).await.ok();
+        self.car_event_sender.send(CarEvent::Obd2PidSetResultAny(any_ok)).await.ok();
+    }
 }
 
 statechart! {
@@ -235,7 +256,7 @@ pub async fn run(mut obd2: Can) {
     Timer::after_millis(100).await;
 
     info!("obd2 task");
-    let ctx = Obd2Context { obd2: Obd2::new(obd2) };
+    let ctx = Obd2Context { obd2: Obd2::new(obd2), car_event_sender: car_event_sender() };
     let mut machine = Obd2State::new(ctx, &EVENT_CHAN);
     machine.run().await.unwrap();
     // `into_context()` still works after Embassy run exits cleanly.

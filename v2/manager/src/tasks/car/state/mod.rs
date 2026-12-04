@@ -1,5 +1,6 @@
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use hsmc::statechart;
+use types::Pid;
 
 use crate::prelude::*;
 
@@ -7,6 +8,9 @@ use crate::prelude::*;
 pub enum CarEvent {
     IgnitionOn,
     IgnitionOff,
+    Obd2Pid(Pid),
+    Obd2PidSetResultAll(bool),
+    Obd2PidSetResultAny(bool),
 }
 
 pub struct CarContext {

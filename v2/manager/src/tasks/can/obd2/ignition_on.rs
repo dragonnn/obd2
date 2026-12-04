@@ -6,60 +6,26 @@ impl super::Obd2StateIgnitionOnActions for super::Obd2StateActionContext<'_> {
     }
     async fn read(&mut self) {
         return;
-        let mut all_ok = true;
-        let mut any_ok = false;
 
-        let ret = self.obd2.handle_type::<types::BmsPid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
+        let results = [
+            self.read_pid::<types::BmsPid>().await,
+            self.read_pid::<types::TransaxlePid>().await,
+            self.read_pid::<types::IceTemperaturePid>().await,
+            self.read_pid::<types::IceFuelRatePid>().await,
+            self.read_pid::<types::VehicleSpeedPid>().await,
+            self.read_pid::<types::HybridDcDcPid>().await,
+            self.read_pid::<types::IcuPid>().await,
+            self.read_pid::<types::Icu2Pid>().await,
+            self.read_pid::<types::Icu3Pid>().await,
+            self.read_pid::<types::IceEnginePid>().await,
+            self.read_pid::<types::OnBoardChargerPid>().await,
+            self.read_pid::<types::Icu1Smk>().await,
+            self.read_pid::<types::AcPid>().await,
+        ];
+        let all_ok = results.iter().all(|&ok| ok);
+        let any_ok = results.iter().any(|&ok| ok);
 
-        let ret = self.obd2.handle_type::<types::TransaxlePid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::IceTemperaturePid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::IceFuelRatePid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::VehicleSpeedPid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::HybridDcDcPid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::IcuPid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::Icu2Pid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::Icu3Pid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::IceEnginePid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::OnBoardChargerPid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::Icu1Smk>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
-
-        let ret = self.obd2.handle_type::<types::AcPid>().await;
-        all_ok = ret && all_ok;
-        any_ok = ret || any_ok;
+        self.send_pid_set_results(all_ok, any_ok).await;
 
         if !any_ok {
             error!("obd2 pid error in handle_ignition_on");
