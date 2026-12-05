@@ -11,7 +11,7 @@ macro_rules! warn {
 
 #[cfg(test)]
 mod prelude {
-    pub use crate::lyra::state::{LyraEvent, LyraSender, sender as lyra_event_sender};
+    pub use crate::dashboard::state::{DashboardEvent, DashboardSender, sender as dashboard_event_sender};
 }
 
 #[cfg(test)]
@@ -19,8 +19,8 @@ mod car {
     pub mod state {
         include!("../../src/tasks/car/state.rs");
 
-        pub(crate) fn new_local(lyra_event_sender: LyraSender) -> Car {
-            Car::new_local(CarContext { lyra_event_sender })
+        pub(crate) fn new_local(dashboard_event_sender: DashboardSender) -> Car {
+            Car::new_local(CarContext { dashboard_event_sender })
         }
     }
 }
@@ -30,9 +30,9 @@ pub mod board {
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
-    pub struct LyraPower(pub Arc<Mutex<Vec<bool>>>, pub Option<Duration>);
+    pub struct DashboardPower(pub Arc<Mutex<Vec<bool>>>, pub Option<Duration>);
 
-    impl LyraPower {
+    impl DashboardPower {
         pub async fn power_on(&mut self) {
             self.0.lock().unwrap().push(true);
         }
@@ -50,7 +50,7 @@ pub mod board {
     }
 }
 
-pub mod lyra {
+pub mod dashboard {
     pub mod rpc {
         use std::sync::{Arc, Mutex};
 
@@ -95,7 +95,7 @@ pub mod lyra {
     pub mod state {
         include!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../src/tasks/lyra/state.rs"
+            "/../../src/tasks/dashboard/state.rs"
         ));
 
         #[cfg(test)]

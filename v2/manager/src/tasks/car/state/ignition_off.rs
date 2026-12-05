@@ -8,7 +8,7 @@ use super::{
 };
 use crate::tasks::{
     can::obd2::{Obd2Event, Obd2PidSets},
-    lyra::state::LyraEvent,
+    dashboard::state::DashboardEvent,
 };
 
 pub(super) const FALLBACK_CHECK_INTERVAL: hsmc::Duration = hsmc::Duration::from_secs(5);
@@ -40,7 +40,7 @@ impl super::CarIgnitionOffActions for super::CarIgnitionOffActionContext<'_> {
         self.local.shutdown_duration = Duration::from_secs(shutdown_minutes * 60);
 
         info!("ignition off enter");
-        self.lyra_event_sender.send(LyraEvent::PowerOff).await.ok();
+        self.dashboard_event_sender.send(DashboardEvent::PowerOff).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOff)).await.ok();
     }
 

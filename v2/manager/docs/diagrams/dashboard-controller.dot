@@ -1,7 +1,7 @@
-digraph LyraController {
+digraph DashboardController {
     graph [rankdir=TB, compound=true, bgcolor="white", pad=0.35,
            nodesep=0.65, ranksep=0.8, fontname="DejaVu Sans", fontsize=20,
-           fontcolor="#0f172a", label="Lyra controller: power and UART lifecycle",
+           fontcolor="#0f172a", label="Dashboard controller: power and UART lifecycle",
            labelloc=t];
     node [shape=box, style="rounded,filled", fontname="DejaVu Sans",
           fontsize=13, color="#a78bfa", fillcolor="#f5f3ff",
@@ -13,7 +13,7 @@ digraph LyraController {
     starting [label="Starting\nPower ON; verify application"];
     online [label="Online\nMonitor valid UART traffic", fillcolor="#dcfce7", color="#16a34a"];
     retry [label="RetryWait\nPower OFF; bounded retry delay"];
-    cut [label="Cut power\nThen report LyraPoweredOff", fillcolor="#fee2e2", color="#ef4444"];
+    cut [label="Cut power\nThen report DashboardPoweredOff", fillcolor="#fee2e2", color="#ef4444"];
 
     subgraph cluster_stopping {
         label="Stopping";

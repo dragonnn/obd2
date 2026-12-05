@@ -1,4 +1,4 @@
-//! Postcard-RPC server on the dedicated Lyra UART (COBS framing, 115200 8N1).
+//! Postcard-RPC server on the dedicated Dashboard UART (COBS framing, 115200 8N1).
 
 use embassy_executor::Spawner;
 use embassy_nrf::buffered_uarte::{BufferedUarte, BufferedUarteRx, BufferedUarteTx};
@@ -79,19 +79,19 @@ fn echo(_context: &mut (), _header: VarHeader, payload: EchoPayload) -> EchoPayl
 }
 
 fn log_obd2_pid(_context: &mut (), _header: VarHeader, pid: Pid, _tx: &RpcSender) {
-    info!("Lyra OBD2 PID: {:?}", pid);
+    info!("Dashboard OBD2 PID: {:?}", pid);
 }
 
 async fn host_alive(_context: &mut (), _header: VarHeader, id: ControlId) {
     super::state::sender()
-        .send(super::state::LyraEvent::EchoReply { id })
+        .send(super::state::DashboardEvent::EchoReply { id })
         .await
         .unwrap();
 }
 
 async fn shutdown_ack(_context: &mut (), _header: VarHeader, id: ControlId) {
     super::state::sender()
-        .send(super::state::LyraEvent::ShutdownAck { id })
+        .send(super::state::DashboardEvent::ShutdownAck { id })
         .await
         .unwrap();
 }
@@ -111,10 +111,10 @@ pub fn init(uart: BufferedUarte<'static>, spawner: Spawner) -> (RpcServer, RpcSe
 
 #[embassy_executor::task]
 pub async fn run(mut server: RpcServer) {
-    info!("Lyra UART RPC server ready");
+    info!("Dashboard UART RPC server ready");
     loop {
         let error = server.run().await;
-        warn!("Lyra UART RPC transport error: {:?}", error);
+        warn!("Dashboard UART RPC transport error: {:?}", error);
         Timer::after_millis(100).await;
     }
 }

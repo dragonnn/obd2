@@ -8,7 +8,7 @@ digraph TelemetryFlow {
     edge [fontname="DejaVu Sans", fontsize=11, color="#475569",
           fontcolor="#334155", arrowsize=0.8, penwidth=1.3];
 
-    lyra_rx [label="Lyra UART\nPID data"];
+    dashboard_rx [label="Dashboard UART\nPID data"];
     can [label="Local CAN\nPID data"];
     supervisor [label="Vehicle supervisor\nCurrent vehicle state", fillcolor="#dbeafe", color="#2563eb"];
     store [label="Telemetry store\nvalue | source | observation time | validity",
@@ -19,12 +19,12 @@ digraph TelemetryFlow {
     router [label="Incoming information router"];
     queue [label="Bounded forwarding queue\nLatest values; command expiry"];
     uart_tx [label="UART TX service"];
-    lyra [label="Lyra application", fillcolor="#f5f3ff", color="#8b5cf6"];
+    dashboard [label="Dashboard application", fillcolor="#f5f3ff", color="#8b5cf6"];
 
-    {rank=same; lyra_rx; can; supervisor;}
+    {rank=same; dashboard_rx; can; supervisor;}
     {rank=same; display; radio; modem;}
 
-    lyra_rx -> store;
+    dashboard_rx -> store;
     can -> store;
     supervisor -> store;
     store -> display [label="Latest snapshot"];
@@ -33,7 +33,7 @@ digraph TelemetryFlow {
                     tailport=e, headport=w];
     radio -> router [label="Incoming information"];
     router -> store [label="Update local information", constraint=false];
-    router -> queue [label="Information for Lyra"];
+    router -> queue [label="Information for Dashboard"];
     queue -> uart_tx [label="When application is ready"];
-    uart_tx -> lyra;
+    uart_tx -> dashboard;
 }

@@ -551,7 +551,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "lyra-state-tests"
+name = "dashboard-state-tests"
 version = "0.1.0"
 dependencies = [
  "critical-section",

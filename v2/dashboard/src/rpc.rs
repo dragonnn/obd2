@@ -1,4 +1,4 @@
-//! Lyra-side postcard-rpc client for the nRF manager over UART.
+//! Dashboard postcard-rpc client for the nRF manager over UART.
 //!
 //! The nRF manager is the postcard-rpc server. It starts control exchanges by
 //! publishing a topic; this client answers each one with a normal endpoint

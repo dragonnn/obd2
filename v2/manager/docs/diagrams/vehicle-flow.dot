@@ -19,8 +19,8 @@ digraph VehicleFlow {
         fillcolor="#eff6ff";
         margin=24;
         stop_can [label="StopLocalCan\nStop local CAN polling"];
-        managed [label="LyraManaged\nLyra controller maintains ON"];
-        stop_can -> managed [label="CAN quiescent\nrequest Lyra ON"];
+        managed [label="DashboardManaged\nDashboard controller maintains ON"];
+        stop_can -> managed [label="CAN quiescent\nrequest Dashboard ON"];
     }
 
     subgraph cluster_off {
@@ -30,12 +30,12 @@ digraph VehicleFlow {
         color="#86efac";
         fillcolor="#f0fdf4";
         margin=24;
-        wait_off [label="WaitingForLyraOff\nRequest Lyra OFF"];
+        wait_off [label="WaitingForDashboardOff\nRequest Dashboard OFF"];
         observing [label="Observing\nOBC + open/closed checks"];
         charging [label="Charging\nOBC + BMS polling", fillcolor="#dcfce7"];
         sleep [label="ParkedSleep\nSparse probe windows"];
 
-        wait_off -> observing [label="Lyra power cut\nconfirmed"];
+        wait_off -> observing [label="Dashboard power cut\nconfirmed"];
         observing -> charging [label="OBC responds"];
         observing -> sleep [label="Observation\nwindow expires"];
         charging -> sleep [label="Confirmed loss\nof OBC or BMS"];

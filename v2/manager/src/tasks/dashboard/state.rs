@@ -5,7 +5,7 @@ use protocol::{ControlId, HostProbeTopic, ShutdownRequestTopic};
 use postcard_rpc::header::VarSeq;
 
 use super::rpc::RpcSender;
-use crate::board::LyraPower;
+use crate::board::DashboardPower;
 
 const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -18,7 +18,7 @@ const SHUTDOWN_TIMEOUT: TimeDuration = TimeDuration::from_secs(30);
 const POWER_CUT_MARGIN: TimeDuration = TimeDuration::from_millis(20);
 
 #[derive(Debug, Clone)]
-pub enum LyraEvent {
+pub enum DashboardEvent {
     PowerOn,
     PowerOff,
     EchoReply { id: ControlId },
@@ -31,8 +31,8 @@ pub enum LyraEvent {
     OffTimeElapsed,
 }
 
-pub struct LyraContext {
-    lyra_power: LyraPower,
+pub struct DashboardContext {
+    dashboard_power: DashboardPower,
     rpc_sender: RpcSender,
     next_id: ControlId,
     pending_echo: Option<ControlId>,
@@ -43,10 +43,10 @@ pub struct LyraContext {
     pending_power_on: bool,
 }
 
-impl LyraContext {
-    fn new(lyra_power: LyraPower, rpc_sender: RpcSender) -> Self {
+impl DashboardContext {
+    fn new(dashboard_power: DashboardPower, rpc_sender: RpcSender) -> Self {
         Self {
-            lyra_power,
+            dashboard_power,
             rpc_sender,
             next_id: 0,
             pending_echo: None,
@@ -86,7 +86,7 @@ impl LyraContext {
             with_timeout(timeout, self.rpc_sender.publish::<HostProbeTopic>(VarSeq::Seq4(id as i32), &id),).await,
             Ok(Ok(()))
         ) {
-            warn!("Lyra echo probe could not be sent");
+            warn!("Dashboard echo probe could not be sent");
         }
     }
 
@@ -96,7 +96,7 @@ impl LyraContext {
             with_timeout(timeout, self.rpc_sender.publish::<ShutdownRequestTopic>(VarSeq::Seq4(id as i32), &id),).await,
             Ok(Ok(()))
         ) {
-            warn!("Lyra shutdown request could not be sent");
+            warn!("Dashboard shutdown request could not be sent");
         }
     }
 
@@ -108,15 +108,15 @@ impl LyraContext {
     async fn cut_power(&mut self) {
         self.pending_echo = None;
         self.shutdown_id = None;
-        self.lyra_power.power_off().await;
+        self.dashboard_power.power_off().await;
         self.power_on_allowed_at = Instant::now() + MINIMUM_OFF_TIME;
     }
 }
 
 statechart! {
-    Lyra {
-        context: LyraContext;
-        events: LyraEvent;
+    Dashboard {
+        context: DashboardContext;
+        events: DashboardEvent;
         default(AwaitPowerRequest);
 
         state AwaitPowerRequest {
@@ -201,15 +201,15 @@ statechart! {
     }
 }
 
-impl LyraAwaitPowerRequestActions for LyraActionContext<'_> {
+impl DashboardAwaitPowerRequestActions for DashboardActionContext<'_> {
     async fn initialize_power_off(&mut self) {
         // The latch can retain power across an nRF reset.
-        self.lyra_power.power_off().await;
-        info!("Lyra power off");
+        self.dashboard_power.power_off().await;
+        info!("Dashboard power off");
     }
 }
 
-impl LyraPowerOffActions for LyraActionContext<'_> {
+impl DashboardPowerOffActions for DashboardActionContext<'_> {
     async fn defer_power_on(&mut self) {
         self.pending_power_on = true;
     }
@@ -219,27 +219,27 @@ impl LyraPowerOffActions for LyraActionContext<'_> {
     }
 }
 
-impl LyraCutPowerActions for LyraActionContext<'_> {
+impl DashboardCutPowerActions for DashboardActionContext<'_> {
     async fn power_off(&mut self) {
         self.cut_power().await;
-        info!("Lyra power off");
+        info!("Dashboard power off");
     }
 }
 
-impl LyraReadyToPowerOnActions for LyraActionContext<'_> {
+impl DashboardReadyToPowerOnActions for DashboardActionContext<'_> {
     async fn replay_power_on(&mut self) {
         if core::mem::take(&mut self.pending_power_on) {
-            self.emit(LyraEvent::PowerOn).unwrap();
+            self.emit(DashboardEvent::PowerOn).unwrap();
         }
     }
 }
 
-impl LyraStartingActions for LyraActionContext<'_> {
+impl DashboardStartingActions for DashboardActionContext<'_> {
     async fn power_on(&mut self) {
         self.pending_echo = None;
         self.missed_echoes = 0;
-        self.lyra_power.power_on().await;
-        info!("Lyra power on; waiting for echo replies");
+        self.dashboard_power.power_on().await;
+        info!("Dashboard power on; waiting for echo replies");
         self.probe(TX_TIMEOUT).await;
     }
 
@@ -250,21 +250,21 @@ impl LyraStartingActions for LyraActionContext<'_> {
 
     async fn check_boot_echo(&mut self, id: ControlId) {
         if self.accept_echo(id) {
-            info!("Lyra echo confirmed");
-            self.emit(LyraEvent::Responsive).unwrap();
+            info!("Dashboard echo confirmed");
+            self.emit(DashboardEvent::Responsive).unwrap();
         }
     }
 }
 
-impl LyraOnlineActions for LyraActionContext<'_> {
+impl DashboardOnlineActions for DashboardActionContext<'_> {
     async fn send_first_probe(&mut self) {
         self.probe(TX_TIMEOUT).await;
     }
 
     async fn check_health(&mut self) {
         if self.missed_echo() {
-            warn!("Lyra echo timed out; cycling power");
-            self.emit(LyraEvent::Unresponsive).unwrap();
+            warn!("Dashboard echo timed out; cycling power");
+            self.emit(DashboardEvent::Unresponsive).unwrap();
         } else {
             self.probe(TX_TIMEOUT).await;
         }
@@ -275,20 +275,20 @@ impl LyraOnlineActions for LyraActionContext<'_> {
     }
 }
 
-impl LyraRetryActions for LyraActionContext<'_> {
+impl DashboardRetryActions for DashboardActionContext<'_> {
     async fn power_off(&mut self) {
         self.cut_power().await;
-        warn!("Lyra off; retrying after 5 seconds");
+        warn!("Dashboard off; retrying after 5 seconds");
     }
 }
 
-impl LyraStoppingActions for LyraActionContext<'_> {
+impl DashboardStoppingActions for DashboardActionContext<'_> {
     async fn begin_shutdown(&mut self) {
         self.shutdown_deadline = Instant::now() + SHUTDOWN_TIMEOUT - POWER_CUT_MARGIN;
         self.pending_echo = None;
         let id = self.fresh_id();
         self.shutdown_id = Some(id);
-        info!("Requesting Lyra shutdown");
+        info!("Requesting Dashboard shutdown");
         self.request_shutdown(TX_TIMEOUT).await;
     }
 
@@ -301,7 +301,7 @@ impl LyraStoppingActions for LyraActionContext<'_> {
     }
 }
 
-impl LyraAwaitShutdownAckActions for LyraActionContext<'_> {
+impl DashboardAwaitShutdownAckActions for DashboardActionContext<'_> {
     async fn resend_shutdown(&mut self) {
         if let Some(budget) = self.shutdown_tx_budget() {
             self.request_shutdown(budget).await;
@@ -310,13 +310,13 @@ impl LyraAwaitShutdownAckActions for LyraActionContext<'_> {
 
     async fn check_shutdown_ack(&mut self, id: ControlId) {
         if self.shutdown_id == Some(id) {
-            info!("Lyra shutdown acknowledged; probing until silent");
-            self.emit(LyraEvent::ShutdownAccepted).unwrap();
+            info!("Dashboard shutdown acknowledged; probing until silent");
+            self.emit(DashboardEvent::ShutdownAccepted).unwrap();
         }
     }
 }
 
-impl LyraPingUntilSilentActions for LyraActionContext<'_> {
+impl DashboardPingUntilSilentActions for DashboardActionContext<'_> {
     async fn send_first_probe(&mut self) {
         self.pending_echo = None;
         self.missed_echoes = 0;
@@ -327,8 +327,8 @@ impl LyraPingUntilSilentActions for LyraActionContext<'_> {
 
     async fn check_shutdown_health(&mut self) {
         if self.missed_echo() {
-            info!("Lyra stopped replying; waiting before cutting power");
-            self.emit(LyraEvent::ShutdownSilent).unwrap();
+            info!("Dashboard stopped replying; waiting before cutting power");
+            self.emit(DashboardEvent::ShutdownSilent).unwrap();
         } else if let Some(budget) = self.shutdown_tx_budget() {
             self.probe(budget).await;
         }
@@ -339,26 +339,26 @@ impl LyraPingUntilSilentActions for LyraActionContext<'_> {
     }
 }
 
-async fn shutdown_timeout(deadline: &mut Instant) -> LyraEvent {
+async fn shutdown_timeout(deadline: &mut Instant) -> DashboardEvent {
     // An absolute deadline survives during-future cancellation on other events.
     Timer::at(*deadline).await;
-    LyraEvent::ForceOff
+    DashboardEvent::ForceOff
 }
 
-async fn minimum_off_time(power_on_allowed_at: &mut Instant) -> LyraEvent {
+async fn minimum_off_time(power_on_allowed_at: &mut Instant) -> DashboardEvent {
     Timer::at(*power_on_allowed_at).await;
-    LyraEvent::OffTimeElapsed
+    DashboardEvent::OffTimeElapsed
 }
 
 pub const QN: usize = 8;
-pub static EVENT_CHAN: Channel<CriticalSectionRawMutex, LyraEvent, QN> = Channel::new();
+pub static EVENT_CHAN: Channel<CriticalSectionRawMutex, DashboardEvent, QN> = Channel::new();
 
-pub fn sender() -> LyraSender {
-    LyraSender::from_channel(&EVENT_CHAN)
+pub fn sender() -> DashboardSender {
+    DashboardSender::from_channel(&EVENT_CHAN)
 }
 
 #[embassy_executor::task]
-pub async fn run(lyra_power: LyraPower, rpc_sender: RpcSender) {
-    let mut machine = Lyra::new(LyraContext::new(lyra_power, rpc_sender), &EVENT_CHAN);
+pub async fn run(dashboard_power: DashboardPower, rpc_sender: RpcSender) {
+    let mut machine = Dashboard::new(DashboardContext::new(dashboard_power, rpc_sender), &EVENT_CHAN);
     machine.run().await.unwrap();
 }

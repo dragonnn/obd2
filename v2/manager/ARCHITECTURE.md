@@ -11,11 +11,11 @@ Use **two `hsmc` machines running in separate Embassy tasks**:
 
 - **Vehicle supervisor:** decides whether the system is driving, observing a
   parked car, charging, or sleeping.
-- **Lyra controller:** handles power, boot verification, UART health, retries,
+- **Dashboard controller:** handles power, boot verification, UART health, retries,
   and graceful shutdown.
 
 CAN, UART, e-ink and radio have their own tasks. They do not all need state
-machines. The car can remain in `Driving` while Lyra moves through booting,
+machines. The car can remain in `Driving` while Dashboard moves through booting,
 running and recovery.
 
 The local `hsmc` supports hierarchical states but has no parallel regions. Its
@@ -35,14 +35,14 @@ Flow within each vehicle mode:
 `IgnitionOff` handles ignition-on for all its children. Charging, sleeping and
 waiting for shutdown therefore share the same return path.
 
-`LyraManaged` does not mirror the Lyra controller's boot, online and retry
-states. It means the vehicle supervisor has requested Lyra ON and delegated
-that lifecycle to the Lyra controller.
+`DashboardManaged` does not mirror the Dashboard controller's boot, online and retry
+states. It means the vehicle supervisor has requested Dashboard ON and delegated
+that lifecycle to the Dashboard controller.
 
-| Vehicle state | Lyra | nRF CAN activity | Display |
+| Vehicle state | Dashboard | nRF CAN activity | Display |
 | --- | --- | --- | --- |
-| Driving | Requested on; controller maintains it | Disabled, including during Lyra recovery | PID data received from Lyra |
-| WaitingForLyraOff | Graceful shutdown in progress | Local polling disabled until handover | Last values, with their age |
+| Driving | Requested on; controller maintains it | Disabled, including during Dashboard recovery | PID data received from Dashboard |
+| WaitingForDashboardOff | Graceful shutdown in progress | Local polling disabled until handover | Last values, with their age |
 | Observing | Off | Periodic OBC and car open/closed checks | Parked/charging detection status |
 | Charging | Off | Periodic OBC and BMS reads | Charging information |
 | ParkedSleep | Off | Sparse, bounded probe windows | Retained image; refresh when needed |
@@ -67,12 +67,12 @@ Confirm charging loss across multiple failed polls rather than treating one
 missing response as the end of charging. Preserve the difference between
 "not charging" and "data unavailable" in telemetry.
 
-## Lyra controller
+## Dashboard controller
 
-The Lyra controller owns the power pins. Other tasks request a desired state
-and receive status updates; they never toggle Lyra power themselves.
+The Dashboard controller owns the power pins. Other tasks request a desired state
+and receive status updates; they never toggle Dashboard power themselves.
 
-![Lyra power, boot, recovery and shutdown lifecycle](docs/diagrams/lyra-controller.svg)
+![Dashboard power, boot, recovery and shutdown lifecycle](docs/diagrams/dashboard-controller.svg)
 
 ### Boot, health and recovery
 
@@ -88,22 +88,22 @@ and receive status updates; they never toggle Lyra power themselves.
   already off, so the controller can enter `PowerOff` directly.
 
 Boot deadlines, health intervals, missed-reply thresholds and retry delays are
-configuration values to tune against actual Lyra behaviour.
+configuration values to tune against actual Dashboard behaviour.
 
 ### Graceful shutdown
 
-1. On ignition-off, request Lyra OFF and record the absolute deadline:
+1. On ignition-off, request Dashboard OFF and record the absolute deadline:
    `ignition_fell_at + 30 seconds`.
 2. Send a shutdown request and wait for its acknowledgement.
 3. After acknowledgement, send a ping every second.
 4. After the configured missed-reply threshold, cut power.
 5. Cut power at the absolute deadline even if the acknowledgement never
-   arrives or Lyra continues responding.
+   arrives or Dashboard continues responding.
 
 ACKs, pings and repeated OFF requests must not extend the deadline. Account
 for command delivery and the power-switching sequence when enforcing it.
 
-Define ACK as **shutdown accepted**. The Lyra ping responder must remain alive
+Define ACK as **shutdown accepted**. The Dashboard ping responder must remain alive
 until removing power is acceptable. Stopping the UART service early must not
 be mistaken for completed shutdown. Use a small configurable missed-reply
 threshold rather than cutting power after one lost reply, while remaining
@@ -112,7 +112,7 @@ within the overall deadline.
 If ignition returns during shutdown, defer its `PowerOn` request until
 shutdown and the power cut finish. Then handle it through the normal
 `PowerOff` → `PowerOn` transition. A later `PowerOff` cancels the deferred
-request. The vehicle supervisor can already be in `Driving` while the Lyra
+request. The vehicle supervisor can already be in `Driving` while the Dashboard
 controller finishes shutting down.
 
 ## Tasks and ownership
@@ -121,7 +121,7 @@ controller finishes shutting down.
 | --- | --- | --- |
 | Ignition monitor | Read initial level, debounce edges, preserve timestamps | No |
 | Vehicle supervisor | Vehicle modes, observation deadlines, CAN policy and handover | Yes |
-| Lyra controller | Power lifecycle, health deadlines, shutdown and retry policy | Yes |
+| Dashboard controller | Power lifecycle, health deadlines, shutdown and retry policy | Yes |
 | UART service | Persistent RX parser, serialized TX, request IDs and reply routing | Usually no |
 | CAN service | Own controllers; execute polling profiles and bounded PID transactions | Usually no |
 | Telemetry store | Merge values, track freshness/source, publish snapshots | No |
@@ -138,10 +138,10 @@ On ignition-on:
 1. Stop scheduling local CAN requests.
 2. Finish or abort the current transaction within a bounded time.
 3. Report `CanQuiescent`.
-4. Allow the Lyra controller to power up Lyra.
+4. Allow the Dashboard controller to power up Dashboard.
 
-On ignition-off, enable local polling only after Lyra power has been cut.
-There is no nRF CAN fallback during driving, including while Lyra boots or
+On ignition-off, enable local polling only after Dashboard power has been cut.
+There is no nRF CAN fallback during driving, including while Dashboard boots or
 recovers.
 
 ## Telemetry and modem data flow
@@ -151,45 +151,48 @@ recovers.
 Each stored PID carries at least:
 
 - Value.
-- Source: Lyra or local CAN.
+- Source: Dashboard or local CAN.
 - Observation time.
 - Validity.
 
-When ownership changes from Lyra to local CAN, old values remain identifiable
+When ownership changes from Dashboard to local CAN, old values remain identifiable
 as stale. The display and modem consume the same normalized snapshot.
 
 For information received from the modem, update local state immediately and
-forward it when Lyra's application is ready. While Lyra is booting, retain
+forward it when Dashboard's application is ready. While Dashboard is booting, retain
 replaceable information as its latest value; give commands a bounded queue
-and expiry. Old commands must not accumulate indefinitely while Lyra is off.
+and expiry. Old commands must not accumulate indefinitely while Dashboard is off.
 
 Radio reception windows can be adjusted by vehicle mode to balance delivery
 latency and parking power consumption. The modem and nRF need an agreed
 receive-window policy if immediate reception is not maintained.
 
-## Lyra UART protocol
+## Dashboard UART protocol
 
 Use `postcard-rpc` over the full-duplex UART. The nRF is the RPC server and
-Lyra is the Linux host client. These protocol roles are independent of power
-authority: the nRF remains responsible for Lyra power and vehicle policy.
+Dashboard is the Linux host client. These protocol roles are independent of power
+authority: the nRF remains responsible for Dashboard power and vehicle policy.
 
-Endpoint requests originate from Lyra. Topics can be sent by either side,
-so the nRF can initiate a health probe or shutdown without waiting for Lyra
+Endpoint requests originate from Dashboard. Topics can be sent by either side,
+so the nRF can initiate a health probe or shutdown without waiting for Dashboard
 to poll. Paired topics need explicit command IDs, acknowledgements and
 timeouts; they do not automatically become request/response endpoints.
 
-The initial implementation is in [src/tasks/lyra/rpc.rs](src/tasks/lyra/rpc.rs). It uses
+The initial implementation is in [src/tasks/dashboard/rpc.rs](src/tasks/dashboard/rpc.rs). It uses
 buffered UART reception at 115200 baud, 8N1, and COBS-delimited frames. Its
-`lyra/echo` endpoint returns up to 128 arbitrary bytes unchanged, including
+`dashboard/echo` endpoint returns up to 128 arbitrary bytes unchanged, including
 zero bytes. Standard postcard-rpc ping and schema endpoints are also
 provided by the dispatcher. COBS provides framing, not a checksum; integrity
 checking remains a transport design item before relying on control messages.
 
 Shared endpoint definitions and wire types live in the small `no_std` crate
-[crates/protocol](crates/protocol). A separate crate is not required
+[crates/protocol](../crates/protocol). A separate crate is not required
 by UART itself, but gives both programs one definition of their protocol,
 including endpoint keys and payload limits. Keep hardware drivers and handlers
 in their respective applications.
+
+The `dashboard/` paths determine the RPC keys. Update the manager firmware and
+dashboard application together so both use the same keys.
 
 Both applications must use the same `postcard-rpc` dependency source. The
 firmware and protocol crate pin upstream revision
@@ -198,10 +201,10 @@ firmware and protocol crate pin upstream revision
 The released 0.12.1 adapter targets older versions. The adapter still needs
 Embassy sync 0.7 internally; the rest of this firmware keeps sync 0.8.
 
-For a Lyra client, add a path dependency on `protocol`, use the same
+For a Dashboard client, add a path dependency on `protocol`, use the same
 `postcard-rpc` revision with its `use-std` and `cobs-serial` features, and run
 the following from a Tokio runtime. Replace the serial device path with
-Lyra's actual connection:
+Dashboard's actual connection:
 
 ```rust
 use protocol::{EchoEndpoint, EchoPayload};
@@ -220,14 +223,14 @@ let response = client.send_resp::<EchoEndpoint>(&request).await.unwrap();
 assert_eq!(response, request);
 ```
 
-The ignition/car tasks drive [src/tasks/lyra/state.rs](src/tasks/lyra/state.rs), which owns
+The ignition/car tasks drive [src/tasks/dashboard/state.rs](src/tasks/dashboard/state.rs), which owns
 the power latch. The RPC transport is initialized first and shares its sender
-with this controller. The implemented chart is shown below; the earlier Lyra
+with this controller. The implemented chart is shown below; the earlier Dashboard
 diagram describes the architecture proposal.
 
-![Implemented Lyra states, recovery, shutdown and deferred PowerOn](docs/diagrams/lyra-state.svg)
+![Implemented Dashboard states, recovery, shutdown and deferred PowerOn](docs/diagrams/dashboard-state.svg)
 
-Editable source: [lyra-state.dot](docs/diagrams/lyra-state.dot).
+Editable source: [dashboard-state.dot](docs/diagrams/dashboard-state.dot).
 
 `PowerOn` represents the requested-on lifecycle and contains `Starting`,
 `Online` and `Retry`. `Starting` enables hardware power on each boot attempt.
@@ -236,7 +239,7 @@ request in `Retry` enters the outer `PowerOff` state immediately.
 
 Its current defaults are:
 
-- Probe Lyra once per second after power-on; a matching reply enters `Online`.
+- Probe Dashboard once per second after power-on; a matching reply enters `Online`.
 - Allow 60 seconds for boot, then cut power and wait five seconds before retry.
 - In `Online`, three consecutive missed replies trigger the same recovery.
 - On `PowerOff` from `Starting` or `Online`, send and retry one shutdown
@@ -253,46 +256,47 @@ Its current defaults are:
   ACKs do not reset the shutdown deadline.
 
 Control messages carry a `u64` ID in the message body. The nRF announces work
-on a topic and Lyra answers with a normal endpoint request, so every answer is
+on a topic and Dashboard answers with a normal endpoint request, so every answer is
 matched by the library's own sequence number rather than by reusing one across
-an unsolicited message. Lyra must subscribe to both outgoing topics and handle
+an unsolicited message. Dashboard must subscribe to both outgoing topics and handle
 both endpoints before relying on this lifecycle:
 
-| Message | Direction | Lyra behaviour |
+| Message | Direction | Dashboard behaviour |
 | --- | --- | --- |
-| `lyra/host-probe` topic | nRF to Lyra | Call the `lyra/host-alive` endpoint with the same ID |
-| `lyra/host-alive` endpoint | Lyra to nRF | Answer the current probe; old IDs are ignored |
-| `lyra/shutdown-req` topic | nRF to Lyra | Accept once per ID and call `lyra/shutdown-ack` with it |
-| `lyra/shutdown-ack` endpoint | Lyra to nRF | Confirm acceptance, then remain responsive until it is safe to cut power |
+| `dashboard/host-probe` topic | nRF to Dashboard | Call the `dashboard/host-alive` endpoint with the same ID |
+| `dashboard/host-alive` endpoint | Dashboard to nRF | Answer the current probe; old IDs are ignored |
+| `dashboard/shutdown-req` topic | nRF to Dashboard | Accept once per ID and call `dashboard/shutdown-ack` with it |
+| `dashboard/shutdown-ack` endpoint | Dashboard to nRF | Confirm acceptance, then remain responsive until it is safe to cut power |
+| `dashboard/obd2-pid` topic | Dashboard to nRF | Send decoded OBD2 PID updates |
 
-The existing `lyra/echo` endpoint still tests requests from Lyra to the nRF.
+The existing `dashboard/echo` endpoint still tests requests from Dashboard to the nRF.
 It does not answer nRF-initiated probes. Echo health currently establishes
-that Lyra's control handler responds; PID acquisition readiness and freshness
+that Dashboard's control handler responds; PID acquisition readiness and freshness
 still need separate reporting.
 
 The host tests run the actual `hsmc` chart with mock power and UART output,
 and a controllable Embassy clock:
 
 ```sh
-cargo test --manifest-path tests/lyra-state/Cargo.toml \
-  --target x86_64-unknown-linux-gnu --target-dir /tmp/nrf-lyra-state-tests-target
+cargo test --manifest-path tests/dashboard-state/Cargo.toml \
+  --target x86_64-unknown-linux-gnu --target-dir /tmp/nrf-dashboard-state-tests-target
 ```
 
 The following messages are proposed for later implementation:
 
 | Message | Direction | Mechanism |
 | --- | --- | --- |
-| Application ready, protocol version and boot ID | Lyra to nRF | Topic |
-| PID snapshot | Lyra to nRF | Topic |
-| Information received from the modem | nRF to Lyra | Topic |
-| Read manager status | Lyra to nRF | Endpoint |
+| Application ready, protocol version and boot ID | Dashboard to nRF | Topic |
+| PID snapshot | Dashboard to nRF | Topic |
+| Information received from the modem | nRF to Dashboard | Topic |
+| Read manager status | Dashboard to nRF | Endpoint |
 
-Lyra should install its incoming topic subscriptions before announcing
-readiness. UART handlers deliver events to the Lyra controller; that
+Dashboard should install its incoming topic subscriptions before announcing
+readiness. UART handlers deliver events to the Dashboard controller; that
 controller owns retry policy and the absolute 30-second shutdown deadline.
 
 Ergot remains an alternative if services need symmetric RPC initiation or
-the project grows into an addressed network spanning Lyra, the nRF and the
+the project grows into an addressed network spanning Dashboard, the nRF and the
 modem. That would require suitable radio transport integration. Its wider
 routing scope is not needed for this initial point-to-point echo server.
 
@@ -305,7 +309,7 @@ References: [postcard-rpc communication model](https://docs.rs/postcard-rpc/late
 Use two communication patterns:
 
 - **Bounded channels for commands and completion events:** `CanQuiescent`,
-  `LyraPoweredOff`, shutdown ACKs and transaction results. Give each channel
+  `DashboardPoweredOff`, shutdown ACKs and transaction results. Give each channel
   an intended consumer.
 - **`Watch` for latest snapshots and current status:** display and radio can
   skip intermediate telemetry updates.
@@ -321,7 +325,7 @@ ignition level and edge timestamps, and deliver ignition changes reliably.
 
 Tag asynchronous work with a generation number. A late OBC reply from an old
 parked polling cycle must not switch the system into charging after ignition
-has risen. The same principle applies to stale UART replies after a Lyra
+has risen. The same principle applies to stale UART replies after a Dashboard
 restart and results from cancelled polling profiles.
 
 ## Using `hsmc`

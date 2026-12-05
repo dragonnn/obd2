@@ -63,7 +63,7 @@ async fn main(spawner: Spawner) {
         can_listen,
         can_obd2,
         eink,
-        lyra_uart,
+        dashboard_uart,
         ext_uart: _ext_uart,
         radio: _radio,
         wdt,
@@ -75,12 +75,12 @@ async fn main(spawner: Spawner) {
     ieee802154.set_cca(radio::ieee802154::Cca::CarrierSense);*/
     info!("Main loop");
     //state::radio_task().await;
-    let (rpc_server, rpc_sender) = tasks::lyra::rpc::init(lyra_uart, spawner);
-    spawner.spawn(tasks::lyra::rpc::run(rpc_server).unwrap());
+    let (rpc_server, rpc_sender) = tasks::dashboard::rpc::init(dashboard_uart, spawner);
+    spawner.spawn(tasks::dashboard::rpc::run(rpc_server).unwrap());
     spawner.spawn(tasks::car::ignition::run(pins.ignition).unwrap());
     spawner.spawn(tasks::car::state::run().unwrap());
     spawner.spawn(tasks::eink::state::run(eink).unwrap());
-    spawner.spawn(tasks::lyra::state::run(pins.lyra_power, rpc_sender).unwrap());
+    spawner.spawn(tasks::dashboard::state::run(pins.dashboard_power, rpc_sender).unwrap());
     spawner.spawn(tasks::can::obd2::run(can_obd2).unwrap());
     spawner.spawn(tasks::can::listen::run(can_listen).unwrap());
 

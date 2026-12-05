@@ -1,10 +1,10 @@
-// Implemented chart in src/lyra/state.rs, rather than the architecture proposal.
-// Render: dot -Tsvg docs/diagrams/lyra-state.dot -o docs/diagrams/lyra-state.svg
-digraph LyraState {
+// Implemented chart in src/tasks/dashboard/state.rs, rather than the architecture proposal.
+// Render: dot -Tsvg docs/diagrams/dashboard-state.dot -o docs/diagrams/dashboard-state.svg
+digraph DashboardState {
     graph [rankdir=TB, compound=true, newrank=true, bgcolor="white", pad=0.4,
            nodesep=0.8, ranksep=0.85, fontname="DejaVu Sans", fontsize=22,
            fontcolor="#0f172a", labelloc=t,
-           label="Lyra state machine\nsrc/lyra/state.rs — current implementation"];
+           label="Dashboard state machine\nsrc/tasks/dashboard/state.rs — current implementation"];
     node [shape=box, style="rounded,filled", fontname="DejaVu Sans",
           fontsize=12, color="#94a3b8", fillcolor="white",
           fontcolor="#0f172a", margin="0.22,0.18", penwidth=1.4];
@@ -16,7 +16,7 @@ digraph LyraState {
               fillcolor="#f1f5f9", color="#64748b"];
 
     subgraph cluster_power_on {
-        label="PowerOn · Lyra is requested on\ndefault: Starting";
+        label="PowerOn · Dashboard is requested on\ndefault: Starting";
         fontsize=15;
         style="rounded,filled";
         color="#93c5fd";

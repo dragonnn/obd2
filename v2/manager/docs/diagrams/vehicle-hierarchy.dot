@@ -12,13 +12,13 @@ digraph VehicleHierarchy {
     driving [label="Driving", fillcolor="#dbeafe", color="#2563eb"];
     ignition_off [label="IgnitionOff", fillcolor="#dcfce7", color="#16a34a"];
     stop_can [label="StopLocalCan\n(initial child)"];
-    lyra_managed [label="LyraManaged"];
-    wait_off [label="WaitingForLyraOff\n(initial child)"];
+    dashboard_managed [label="DashboardManaged"];
+    wait_off [label="WaitingForDashboardOff\n(initial child)"];
     observing [label="Observing"];
     charging [label="Charging"];
     sleep [label="ParkedSleep"];
 
     root -> {init driving ignition_off};
-    driving -> {stop_can lyra_managed};
+    driving -> {stop_can dashboard_managed};
     ignition_off -> {wait_off observing charging sleep};
 }

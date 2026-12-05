@@ -1,4 +1,4 @@
-//! nRF52840 (U2) connections on the LUCKFOX-LYRA-ZEROW PCB.
+//! nRF52840 (U2) connections on the dashboard carrier PCB.
 //!
 //! SWDCLK/SWDIO remain dedicated to debugging. Unconnected GPIOs are omitted.
 
@@ -30,8 +30,8 @@ pub type SpiDevice<CS = Output<'static>> = embassy_embedded_hal::shared_bus::asy
 >;
 
 static SPI_BUS: StaticCell<SpiBus> = StaticCell::new();
-static LYRA_UART_RX: ConstStaticCell<[u8; 1024]> = ConstStaticCell::new([0; 1024]);
-static LYRA_UART_TX: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
+static DASHBOARD_UART_RX: ConstStaticCell<[u8; 1024]> = ConstStaticCell::new([0; 1024]);
+static DASHBOARD_UART_TX: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
 
 // One byte-aligned update can use up to FRAME_BYTES, plus allocator bookkeeping.
 const HEAP_BYTES: usize = 4 * 1024;
@@ -56,8 +56,8 @@ pub struct Board {
     pub can_obd2: Can,   // CAN1/U16, OBD2 CAN
     pub eink: Eink,      // Waveshare HAT on J6 and the shared SPI bus
     // Buffered RX uses TIMER0, PPI_CH0/PPI_CH1 and PPI_GROUP0.
-    pub lyra_uart: BufferedUarte<'static>, // UARTE0, TX P0.22 / RX P1.00, Lyra via U9
-    pub ext_uart: Uarte<'static>,          // UARTE1, TX P0.04 / RX P0.05, J4.2 / J4.3
+    pub dashboard_uart: BufferedUarte<'static>, // UARTE0, TX P0.22 / RX P1.00, Dashboard via U9
+    pub ext_uart: Uarte<'static>,               // UARTE1, TX P0.04 / RX P0.05, J4.2 / J4.3
     pub radio: Peri<'static, peripherals::RADIO>,
     pub wdt: Peri<'static, peripherals::WDT>,
 }
@@ -76,16 +76,16 @@ pub struct Pins {
     pub ext_uart_irq: Input<'static>, // P1.03, NRF_UART2_IRQ, J4.1
 
     pub ignition: Input<'static>, // NRF_ING12V+, R13/R14 divider
-    pub lyra_power: LyraPower,
+    pub dashboard_power: DashboardPower,
 }
 
-/// Lyra regulator enable latched by U11 (SN74LVC1G74) on CLK's rising edge.
-pub struct LyraPower {
+/// Dashboard regulator enable latched by U11 (SN74LVC1G74) on CLK's rising edge.
+pub struct DashboardPower {
     pwr_clk: Output<'static>,   // P1.02, NRF_PWR_CLK, U11 CLK
     pwr_state: Output<'static>, // P1.01, NRF_PWR_STATE, U11 D
 }
 
-impl LyraPower {
+impl DashboardPower {
     pub async fn power_on(&mut self) {
         self.set_power(Level::High).await;
     }
@@ -149,7 +149,7 @@ pub fn setup() -> Board {
         i2c_irq: Input::new(p.P0_30, Pull::Up),
         ext_uart_irq: Input::new(p.P1_03, Pull::Up),
         ignition: Input::new(p.P0_03, Pull::None),
-        lyra_power: LyraPower { pwr_clk, pwr_state },
+        dashboard_power: DashboardPower { pwr_clk, pwr_state },
     };
     let can_obd2_cs = Output::new(p.P0_07, Level::High, OutputDrive::HighDrive);
     let can_listen_cs = Output::new(p.P0_18, Level::High, OutputDrive::HighDrive);
@@ -172,7 +172,7 @@ pub fn setup() -> Board {
         ),
         // J6.3 NRF_SPI_CS, J6.2 NRF_SPI_IRQ, J6.1 NRF_SPI_RST.
         eink: Eink::new(spi, p.P0_31, p.P1_04, p.P1_06),
-        lyra_uart: BufferedUarte::new(
+        dashboard_uart: BufferedUarte::new(
             p.UARTE0,
             p.TIMER0,
             p.PPI_CH0,
@@ -182,8 +182,8 @@ pub fn setup() -> Board {
             p.P0_22,
             UartIrqs,
             uart_config.clone(),
-            LYRA_UART_RX.take(),
-            LYRA_UART_TX.take(),
+            DASHBOARD_UART_RX.take(),
+            DASHBOARD_UART_TX.take(),
         ),
         ext_uart: Uarte::new(p.UARTE1, p.P0_05, p.P0_04, UartIrqs, uart_config),
         radio: p.RADIO,

@@ -24,7 +24,7 @@ pub enum CarEvent {
 }
 
 pub struct CarContext {
-    lyra_event_sender: LyraSender,
+    dashboard_event_sender: DashboardSender,
     obd2_event_sender: Obd2Sender,
     last_ignition_on: Option<Instant>,
 }
@@ -89,7 +89,7 @@ statechart! {
 impl CarIgnitionOnActions for CarActionContext<'_> {
     async fn on_enter(&mut self) {
         info!("ignition on enter");
-        self.lyra_event_sender.send(LyraEvent::PowerOn).await.ok();
+        self.dashboard_event_sender.send(DashboardEvent::PowerOn).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn)).await.ok();
     }
 
@@ -110,7 +110,7 @@ pub fn sender() -> CarSender {
 pub async fn run() {
     info!("state task");
     let ctx = CarContext {
-        lyra_event_sender: lyra_event_sender(),
+        dashboard_event_sender: dashboard_event_sender(),
         obd2_event_sender: obd2_event_sender(),
         last_ignition_on: None,
     };
