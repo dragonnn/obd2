@@ -7,15 +7,19 @@ use embedded_graphics::{
     text::{Alignment, Baseline, Text, TextStyleBuilder},
 };
 use hsmc::statechart;
-use profont::PROFONT_10_POINT;
+use profont::PROFONT_9_POINT;
 
-use crate::board::eink::{DisplayRotation, Eink as BoardEink};
+use crate::{
+    board::eink::{DisplayRotation, Eink as BoardEink},
+    tasks::dashboard::state::DashboardState,
+};
 
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const STATUS_MARGIN: i32 = 6;
 
-#[derive(Debug, Clone, strum::Display)]
+#[derive(Debug, Clone, Copy, strum::Display)]
 pub enum EinkCarState {
+    AwaitIgnition,
     IgnitionOn,
     IgnitionOff,
     Charging,
@@ -26,10 +30,13 @@ pub enum EinkCarState {
 #[derive(Debug, Clone)]
 pub enum EinkEvent {
     CarState(EinkCarState),
+    DashboardState(DashboardState),
 }
 
 pub struct EinkContext {
     eink: BoardEink,
+    car_state: EinkCarState,
+    dashboard_state: DashboardState,
 }
 
 statechart! {
@@ -38,13 +45,14 @@ statechart! {
         events: EinkEvent;
         default(Sleep);
 
-        on(CarState(_)) => CarStateUpdate;
+        on(CarState(_)) => StatusUpdate;
+        on(DashboardState(_)) => StatusUpdate;
 
         state Sleep {
             entry: on_enter;
         }
 
-        state CarStateUpdate {
+        state StatusUpdate {
             entry: display_state;
             default(Sleep);
         }
@@ -59,16 +67,27 @@ impl EinkSleepActions for EinkActionContext<'_> {
     }
 }
 
-impl EinkCarStateUpdateActions for EinkActionContext<'_> {
+impl EinkStatusUpdateActions for EinkActionContext<'_> {
     async fn display_state(&mut self) {
-        let Some(EinkEvent::CarState(state)) = self.triggering_event() else {
-            unreachable!("CarStateUpdate requires a car state event");
+        match self.triggering_event() {
+            Some(EinkEvent::CarState(state)) => self.car_state = *state,
+            Some(EinkEvent::DashboardState(state)) => self.dashboard_state = *state,
+            None => unreachable!("StatusUpdate requires a state event"),
+        }
+        let parent = match self.dashboard_state {
+            DashboardState::CutPower | DashboardState::MinimumOffTime | DashboardState::ReadyToPowerOn => "PowerOff-",
+            DashboardState::Starting | DashboardState::Online | DashboardState::Retry => "PowerOn-",
+            DashboardState::AwaitShutdownAck | DashboardState::PingUntilSilent | DashboardState::WaitBeforePowerOff => {
+                "Stopping-"
+            }
+            _ => "",
         };
-        let label = heapless::format!(32; "{state}").unwrap();
+        let label =
+            heapless::format!(64; "Car: {}\nDashboard: {parent}{:?}", self.car_state, self.dashboard_state).unwrap();
         let label = label.as_str();
 
         let eink = &mut self.eink;
-        let font = MonoTextStyle::new(&PROFONT_10_POINT, BinaryColor::On);
+        let font = MonoTextStyle::new(&PROFONT_9_POINT, BinaryColor::On);
         let style = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build();
         let top_right = Point::new(eink.size().width as i32 - 1 - STATUS_MARGIN, STATUS_MARGIN);
         eink.clear(BinaryColor::Off).unwrap();
@@ -99,7 +118,11 @@ pub fn sender() -> EinkSender {
 #[embassy_executor::task]
 pub async fn run(eink: BoardEink) {
     info!("state task");
-    let ctx = EinkContext { eink };
+    let ctx = EinkContext {
+        eink,
+        car_state: EinkCarState::AwaitIgnition,
+        dashboard_state: DashboardState::AwaitPowerRequest,
+    };
     let mut machine = Eink::new(ctx, &EVENT_CHAN);
     machine.run().await.unwrap();
     // `into_context()` still works after Embassy run exits cleanly.

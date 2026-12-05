@@ -1,11 +1,14 @@
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration as TimeDuration, Instant, Timer, with_timeout};
 use hsmc::{Duration, statechart};
-use protocol::{ControlId, HostProbeTopic, ShutdownRequestTopic};
 use postcard_rpc::header::VarSeq;
+use protocol::{ControlId, HostProbeTopic, ShutdownRequestTopic};
 
 use super::rpc::RpcSender;
-use crate::board::DashboardPower;
+use crate::{
+    board::DashboardPower,
+    prelude::{EinkEvent, EinkSender, eink_event_sender},
+};
 
 const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -34,6 +37,7 @@ pub enum DashboardEvent {
 pub struct DashboardContext {
     dashboard_power: DashboardPower,
     rpc_sender: RpcSender,
+    eink_event_sender: EinkSender,
     next_id: ControlId,
     pending_echo: Option<ControlId>,
     missed_echoes: u8,
@@ -48,6 +52,7 @@ impl DashboardContext {
         Self {
             dashboard_power,
             rpc_sender,
+            eink_event_sender: eink_event_sender(),
             next_id: 0,
             pending_echo: None,
             missed_echoes: 0,
@@ -56,6 +61,11 @@ impl DashboardContext {
             power_on_allowed_at: Instant::MIN,
             pending_power_on: false,
         }
+    }
+
+    fn report_eink_state(&self, state: DashboardState) {
+        // Display refreshes can outlast the dashboard's power and shutdown deadlines.
+        let _ = self.eink_event_sender.try_send(EinkEvent::DashboardState(state));
     }
 
     fn fresh_id(&mut self) -> ControlId {
@@ -120,12 +130,14 @@ statechart! {
         default(AwaitPowerRequest);
 
         state AwaitPowerRequest {
+            entry: report_state;
             on(PowerOn) => PowerOn;
             on(PowerOff) => initialize_power_off;
             on(PowerOff) => ReadyToPowerOn;
         }
 
         state PowerOff {
+            entry: report_state;
             default(CutPower);
             on(PowerOn) => defer_power_on;
             on(PowerOff) => cancel_power_on;
@@ -136,6 +148,7 @@ statechart! {
             }
 
             state MinimumOffTime {
+                entry: report_state;
                 during: minimum_off_time(power_on_allowed_at);
                 on(OffTimeElapsed) => ReadyToPowerOn;
             }
@@ -182,6 +195,7 @@ statechart! {
             on(PowerOff) => cancel_power_on;
 
             state AwaitShutdownAck {
+                entry: report_state;
                 on(every PROBE_INTERVAL) => resend_shutdown;
                 on(ShutdownAck { id: ControlId }) => check_shutdown_ack;
                 on(ShutdownAccepted) => PingUntilSilent;
@@ -195,6 +209,7 @@ statechart! {
             }
 
             state WaitBeforePowerOff {
+                entry: report_state;
                 on(after SHUTDOWN_POWER_CUT_DELAY) => PowerOff;
             }
         }
@@ -202,6 +217,10 @@ statechart! {
 }
 
 impl DashboardAwaitPowerRequestActions for DashboardActionContext<'_> {
+    async fn report_state(&mut self) {
+        self.report_eink_state(DashboardState::AwaitPowerRequest);
+    }
+
     async fn initialize_power_off(&mut self) {
         // The latch can retain power across an nRF reset.
         self.dashboard_power.power_off().await;
@@ -210,6 +229,10 @@ impl DashboardAwaitPowerRequestActions for DashboardActionContext<'_> {
 }
 
 impl DashboardPowerOffActions for DashboardActionContext<'_> {
+    async fn report_state(&mut self) {
+        self.report_eink_state(DashboardState::PowerOff);
+    }
+
     async fn defer_power_on(&mut self) {
         self.pending_power_on = true;
     }
@@ -221,13 +244,21 @@ impl DashboardPowerOffActions for DashboardActionContext<'_> {
 
 impl DashboardCutPowerActions for DashboardActionContext<'_> {
     async fn power_off(&mut self) {
+        self.report_eink_state(DashboardState::CutPower);
         self.cut_power().await;
         info!("Dashboard power off");
     }
 }
 
+impl DashboardMinimumOffTimeActions for DashboardActionContext<'_> {
+    async fn report_state(&mut self) {
+        self.report_eink_state(DashboardState::MinimumOffTime);
+    }
+}
+
 impl DashboardReadyToPowerOnActions for DashboardActionContext<'_> {
     async fn replay_power_on(&mut self) {
+        self.report_eink_state(DashboardState::ReadyToPowerOn);
         if core::mem::take(&mut self.pending_power_on) {
             self.emit(DashboardEvent::PowerOn).unwrap();
         }
@@ -236,6 +267,7 @@ impl DashboardReadyToPowerOnActions for DashboardActionContext<'_> {
 
 impl DashboardStartingActions for DashboardActionContext<'_> {
     async fn power_on(&mut self) {
+        self.report_eink_state(DashboardState::Starting);
         self.pending_echo = None;
         self.missed_echoes = 0;
         self.dashboard_power.power_on().await;
@@ -258,6 +290,7 @@ impl DashboardStartingActions for DashboardActionContext<'_> {
 
 impl DashboardOnlineActions for DashboardActionContext<'_> {
     async fn send_first_probe(&mut self) {
+        self.report_eink_state(DashboardState::Online);
         self.probe(TX_TIMEOUT).await;
     }
 
@@ -277,6 +310,7 @@ impl DashboardOnlineActions for DashboardActionContext<'_> {
 
 impl DashboardRetryActions for DashboardActionContext<'_> {
     async fn power_off(&mut self) {
+        self.report_eink_state(DashboardState::Retry);
         self.cut_power().await;
         warn!("Dashboard off; retrying after 5 seconds");
     }
@@ -284,6 +318,7 @@ impl DashboardRetryActions for DashboardActionContext<'_> {
 
 impl DashboardStoppingActions for DashboardActionContext<'_> {
     async fn begin_shutdown(&mut self) {
+        self.report_eink_state(DashboardState::Stopping);
         self.shutdown_deadline = Instant::now() + SHUTDOWN_TIMEOUT - POWER_CUT_MARGIN;
         self.pending_echo = None;
         let id = self.fresh_id();
@@ -302,6 +337,10 @@ impl DashboardStoppingActions for DashboardActionContext<'_> {
 }
 
 impl DashboardAwaitShutdownAckActions for DashboardActionContext<'_> {
+    async fn report_state(&mut self) {
+        self.report_eink_state(DashboardState::AwaitShutdownAck);
+    }
+
     async fn resend_shutdown(&mut self) {
         if let Some(budget) = self.shutdown_tx_budget() {
             self.request_shutdown(budget).await;
@@ -318,6 +357,7 @@ impl DashboardAwaitShutdownAckActions for DashboardActionContext<'_> {
 
 impl DashboardPingUntilSilentActions for DashboardActionContext<'_> {
     async fn send_first_probe(&mut self) {
+        self.report_eink_state(DashboardState::PingUntilSilent);
         self.pending_echo = None;
         self.missed_echoes = 0;
         if let Some(budget) = self.shutdown_tx_budget() {
@@ -336,6 +376,12 @@ impl DashboardPingUntilSilentActions for DashboardActionContext<'_> {
 
     async fn check_echo(&mut self, id: ControlId) {
         self.accept_echo(id);
+    }
+}
+
+impl DashboardWaitBeforePowerOffActions for DashboardActionContext<'_> {
+    async fn report_state(&mut self) {
+        self.report_eink_state(DashboardState::WaitBeforePowerOff);
     }
 }
 

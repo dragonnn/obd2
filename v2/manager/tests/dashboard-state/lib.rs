@@ -9,9 +9,26 @@ macro_rules! warn {
     ($($args:tt)*) => {};
 }
 
-#[cfg(test)]
 mod prelude {
+    use embassy_sync::{
+        blocking_mutex::raw::CriticalSectionRawMutex,
+        channel::{Channel, Sender},
+    };
+
+    use crate::dashboard::state::DashboardState;
+    #[cfg(test)]
     pub use crate::dashboard::state::{DashboardEvent, DashboardSender, sender as dashboard_event_sender};
+
+    pub enum EinkEvent {
+        DashboardState(DashboardState),
+    }
+
+    pub type EinkSender = Sender<'static, CriticalSectionRawMutex, EinkEvent, 8>;
+
+    pub fn eink_event_sender() -> EinkSender {
+        static EVENTS: Channel<CriticalSectionRawMutex, EinkEvent, 8> = Channel::new();
+        EVENTS.sender()
+    }
 }
 
 #[cfg(test)]
