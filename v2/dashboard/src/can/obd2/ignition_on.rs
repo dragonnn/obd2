@@ -21,6 +21,6 @@ impl super::Obd2StateIgnitionOnActions for super::Obd2StateActionContext<'_> {
 
         // Everything in this set has been requested, so whatever the UI is
         // holding is now at most one cycle old.
-        let _ = self.obd2_pids_refreshed.send(());
+        self.app_context.notify_obd2_pids_refreshed();
     }
 }

@@ -8,12 +8,18 @@ use std::error::Error;
 use std::io;
 use std::time::Duration;
 
-use postcard_rpc::header::VarSeqKind;
-use postcard_rpc::host_client::{HostClient, HostErr, MultiSubRxError};
+use postcard_rpc::header::{VarSeq, VarSeqKind};
+use postcard_rpc::host_client::{HostClient, HostErr, IoClosed, MultiSubRxError};
 use postcard_rpc::standard_icd::WireError;
-use protocol::{HostAliveEndpoint, HostProbeTopic, ShutdownAckEndpoint, ShutdownRequestTopic};
+use protocol::{
+    HostAliveEndpoint, HostProbeTopic, Obd2PidTopic, ShutdownAckEndpoint, ShutdownRequestTopic,
+};
+use tokio::sync::broadcast;
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
+use types::Pid;
+
+use crate::context::AppContext;
 
 // U9 connects the nRF UART to Lyra UART1 (TX pin 15, RX pin 16).
 const UART: &str = "/dev/ttyS1";
@@ -25,10 +31,10 @@ const SUBSCRIPTION_QUEUE: usize = 16;
 const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
-pub async fn start() {
+pub async fn start(app_context: AppContext) {
     let mut shutdown_started = false;
     loop {
-        match serve(&mut shutdown_started).await {
+        match serve(&mut shutdown_started, &app_context.obd2_pid_updates).await {
             Ok(()) => debug!("UART RPC connection closed"),
             Err(error) => warn!(port = UART, %error, "UART RPC disconnected"),
         }
@@ -36,7 +42,10 @@ pub async fn start() {
     }
 }
 
-async fn serve(shutdown_started: &mut bool) -> Result<(), Box<dyn Error>> {
+async fn serve(
+    shutdown_started: &mut bool,
+    pid_updates: &broadcast::Sender<Pid>,
+) -> Result<(), Box<dyn Error>> {
     let client = HostClient::<WireError>::try_new_serial_cobs(
         UART,
         ERROR_PATH,
@@ -46,11 +55,38 @@ async fn serve(shutdown_started: &mut bool) -> Result<(), Box<dyn Error>> {
     )
     .map_err(io::Error::other)?;
 
-    let result = answer(&client, shutdown_started).await;
+    // Subscribe per connection so reconnects start with fresh readings.
+    let result = tokio::select! {
+        result = answer(&client, shutdown_started) => result,
+        result = publish_pids(&client, pid_updates.subscribe()) => result.map_err(Into::into),
+    };
 
     // Stop the I/O workers that were spawned for this connection.
     client.close();
     result
+}
+
+async fn publish_pids(
+    client: &HostClient<WireError>,
+    mut pid_updates: broadcast::Receiver<Pid>,
+) -> Result<(), IoClosed> {
+    let mut seq = 0;
+    loop {
+        match pid_updates.recv().await {
+            Ok(pid) => {
+                // Endpoint requests use positive sequences. Reserve negative ones
+                // for telemetry so replies from older firmware cannot collide.
+                seq = VarSeq::wrapping_add_negative(seq);
+                client
+                    .publish::<Obd2PidTopic>(VarSeq::Seq4(seq), &pid)
+                    .await?;
+            }
+            Err(broadcast::error::RecvError::Lagged(dropped)) => {
+                warn!(dropped, "Dropped stale OBD2 PID updates on UART");
+            }
+            Err(broadcast::error::RecvError::Closed) => return Ok(()),
+        }
+    }
 }
 
 async fn answer(

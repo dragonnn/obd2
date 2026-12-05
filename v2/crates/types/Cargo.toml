@@ -11,6 +11,7 @@ tracing = { version = "0.1", default-features = false, optional = true }
 types-macros = { path = "types-macros" }
 strum = { version = "0.28", features = ["derive"], default-features = false }
 postcard = { version = "1.2.0", features = ["use-crc", "alloc", "heapless-v0_9"] }
+postcard-schema = { version = "0.2.6", default-features = false, features = ["derive"] }
 crc = "3.4.0"
 heapless = { package = "heapless", version = "0.9.4", features = [] }
 num-traits = { version = "0.2", default-features = false, features = ["libm"] }

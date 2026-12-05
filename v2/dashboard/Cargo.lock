@@ -3796,6 +3796,7 @@ dependencies = [
  "heapless 0.9.4",
  "postcard-rpc",
  "postcard-schema",
+ "types",
 ]
 
 [[package]]
@@ -5154,6 +5155,7 @@ dependencies = [
  "heapless 0.9.4",
  "num-traits",
  "postcard 1.2.0",
+ "postcard-schema",
  "serde",
  "serde-encrypt",
  "strum",

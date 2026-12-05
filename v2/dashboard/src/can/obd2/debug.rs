@@ -43,7 +43,7 @@ impl Obd2Context {
         let mut frames = Vec::new();
         if let Some(pid) = self.obd2.handle_type::<P>(Some(&mut frames)).await {
             *self.app_context.obd2_pid_debug.lock().await = Some((pid, frames));
-            let _ = self.obd2_pids_refreshed.send(());
+            self.app_context.notify_obd2_pids_refreshed();
         }
     }
 }

@@ -4,7 +4,7 @@ use embassy_executor::Spawner;
 use embassy_nrf::buffered_uarte::{BufferedUarte, BufferedUarteRx, BufferedUarteTx};
 use embassy_sync_0_7::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::Timer;
-use protocol::{ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, ShutdownAckEndpoint};
+use protocol::{ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, Obd2PidTopic, ShutdownAckEndpoint};
 use postcard_rpc::{
     define_dispatch,
     header::VarHeader,
@@ -17,6 +17,7 @@ use postcard_rpc::{
     },
 };
 use static_cell::ConstStaticCell;
+use types::Pid;
 
 // define_dispatch only uses the spawn function for spawned handlers.
 #[allow(unused_imports)]
@@ -64,10 +65,9 @@ define_dispatch! {
     };
     topics_in: {
         list: protocol::TOPICS_IN;
-        | TopicTy | kind | handler |
-        | ------- | ---- | ------- |
-        // No Lyra-to-firmware topics are wired up yet. Add future OBD2 PID
-        // streams here once the ignition-on path exists.
+        | TopicTy      | kind     | handler      |
+        | -------      | ----     | -------      |
+        | Obd2PidTopic | blocking | log_obd2_pid |
     };
     topics_out: {
         list: protocol::TOPICS_OUT;
@@ -76,6 +76,10 @@ define_dispatch! {
 
 fn echo(_context: &mut (), _header: VarHeader, payload: EchoPayload) -> EchoPayload {
     payload
+}
+
+fn log_obd2_pid(_context: &mut (), _header: VarHeader, pid: Pid, _tx: &RpcSender) {
+    info!("Lyra OBD2 PID: {:?}", pid);
 }
 
 async fn host_alive(_context: &mut (), _header: VarHeader, id: ControlId) {

@@ -15,6 +15,6 @@ impl super::Obd2StateChargingActions for super::Obd2StateActionContext<'_> {
         self.poll::<types::pids::OnBoardChargerPid>().await;
         self.poll::<types::pids::Icu1Smk>().await;
 
-        let _ = self.obd2_pids_refreshed.send(());
+        self.app_context.notify_obd2_pids_refreshed();
     }
 }

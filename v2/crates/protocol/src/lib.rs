@@ -12,6 +12,7 @@
 #![no_std]
 
 use postcard_rpc::{TopicDirection, endpoints, topics};
+use types::Pid;
 
 pub const MAX_ECHO_BYTES: usize = 128;
 
@@ -34,10 +35,9 @@ endpoints! {
 topics! {
     list = TOPICS_IN;
     direction = TopicDirection::ToServer;
-    | TopicTy | MessageTy | Path |
-    | ------- | --------- | ---- |
-    // Wire future Lyra-to-firmware streams here, such as OBD2 PIDs while the
-    // ignition is on, together with a handler in the firmware dispatcher.
+    | TopicTy      | MessageTy | Path            |
+    | -------      | --------- | ----            |
+    | Obd2PidTopic | Pid       | "lyra/obd2-pid" |
 }
 
 topics! {

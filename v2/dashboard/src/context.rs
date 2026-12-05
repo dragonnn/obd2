@@ -1,16 +1,18 @@
 use dashmap::DashSet;
 use std::sync::Arc;
-use tokio::sync::mpsc;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, broadcast, mpsc, watch};
 
 use types::{Pid, PidKind};
 
 use crate::can::obd2::{Obd2Event, Obd2PidSets};
 
+const OBD2_PID_UPDATE_QUEUE: usize = 32;
+
 #[derive(Clone)]
 pub struct AppContext {
     pub obd2_pids: Arc<DashSet<Pid>>,
-    pub obd2_pids_refreshed: watch::Receiver<()>,
+    obd2_pids_refreshed: watch::Sender<()>,
+    pub obd2_pid_updates: broadcast::Sender<Pid>,
 
     pub obd2_pids_events: mpsc::UnboundedSender<Obd2Event>,
 
@@ -18,25 +20,25 @@ pub struct AppContext {
 }
 
 pub struct AppContextHandles {
-    pub obd2_pids_refreshed: watch::Sender<()>,
     pub obd2_pids_events: mpsc::UnboundedReceiver<Obd2Event>,
 }
 
 impl AppContext {
     pub fn new() -> (Self, AppContextHandles) {
-        let (obd2_pids_refreshed_tx, obd2_pids_refreshed_rx) = watch::channel(());
+        let (obd2_pids_refreshed, _) = watch::channel(());
+        let (obd2_pid_updates, _) = broadcast::channel(OBD2_PID_UPDATE_QUEUE);
 
         let (obd2_pids_events_tx, obd2_pids_events_rx) = mpsc::unbounded_channel();
 
         let handles = AppContextHandles {
-            obd2_pids_refreshed: obd2_pids_refreshed_tx,
             obd2_pids_events: obd2_pids_events_rx,
         };
 
         (
             Self {
                 obd2_pids: Arc::new(DashSet::new()),
-                obd2_pids_refreshed: obd2_pids_refreshed_rx,
+                obd2_pids_refreshed,
+                obd2_pid_updates,
 
                 obd2_pids_events: obd2_pids_events_tx,
 
@@ -52,6 +54,14 @@ impl AppContext {
         // would keep the stale value; drop it first.
         self.obd2_pids.remove(&pid);
         self.obd2_pids.insert(pid);
+    }
+
+    pub fn notify_obd2_pids_refreshed(&self) {
+        let _ = self.obd2_pids_refreshed.send(());
+    }
+
+    pub fn subscribe_to_obd2_refreshes(&self) -> watch::Receiver<()> {
+        self.obd2_pids_refreshed.subscribe()
     }
 
     pub fn select_obd2_debug_pid(&self, pid: PidKind) {

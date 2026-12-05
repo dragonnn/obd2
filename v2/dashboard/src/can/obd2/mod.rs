@@ -21,6 +21,7 @@ use socketcan::nl::CanInterface;
 use socketcan::tokio::CanSocket;
 use socketcan::{EmbeddedFrame, SocketOptions};
 use strum::IntoEnumIterator;
+use tokio::sync::broadcast;
 use types::PidError;
 use types::pids::PidTrait;
 use types::{Pid, PidKind};
@@ -40,17 +41,10 @@ const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 
 pub async fn start(
     app_context: AppContext,
-    obd2_pids_refreshed: watch::Sender<()>,
     mut obd2_pids_events: mpsc::UnboundedReceiver<Obd2Event>,
 ) {
     loop {
-        match serve(
-            app_context.clone(),
-            obd2_pids_refreshed.clone(),
-            &mut obd2_pids_events,
-        )
-        .await
-        {
+        match serve(app_context.clone(), &mut obd2_pids_events).await {
             Ok(()) => debug!(interface = INTERFACE, "OBD2 service stopped"),
             Err(error) => warn!(interface = INTERFACE, %error, "OBD2 service failed"),
         }
@@ -60,7 +54,6 @@ pub async fn start(
 
 async fn serve(
     app_context: AppContext,
-    obd2_pids_refreshed: watch::Sender<()>,
     obd2_pids_events: &mut mpsc::UnboundedReceiver<Obd2Event>,
 ) -> Result<(), Box<dyn Error>> {
     let socket = CanSocket::open(INTERFACE)?;
@@ -74,9 +67,8 @@ async fn serve(
     info!(interface = INTERFACE, "OBD2 socket open");
 
     let ctx = Obd2Context {
-        obd2: Obd2::new(socket),
+        obd2: Obd2::new(socket, app_context.obd2_pid_updates.clone()),
         app_context,
-        obd2_pids_refreshed,
     };
     let mut machine = Obd2State::new(ctx);
     let sender = machine.sender();
@@ -98,6 +90,7 @@ async fn serve(
 
 pub struct Obd2 {
     socket: CanSocket,
+    pid_updates: broadcast::Sender<Pid>,
 
     obd2_message_buffer: heapless::Vec<u8, MESSAGE_BUFFER_SIZE>,
     obd2_pid_errors: FnvIndexMap<TypeId, usize, 32>,
@@ -107,9 +100,10 @@ pub struct Obd2 {
 }
 
 impl Obd2 {
-    pub fn new(socket: CanSocket) -> Self {
+    pub fn new(socket: CanSocket, pid_updates: broadcast::Sender<Pid>) -> Self {
         Self {
             socket,
+            pid_updates,
             obd2_message_buffer: heapless::Vec::new(),
             obd2_pid_errors: FnvIndexMap::new(),
             obd2_pid_errors_periods: FnvIndexMap::new(),
@@ -173,7 +167,9 @@ impl Obd2 {
         if errors < 10 {
             match tokio::time::timeout(P::timeout(), self.request_type::<P>(raw_frames)).await {
                 Ok(Ok(pid_result)) => {
-                    outcome = Some(pid_result.into_event());
+                    let pid = pid_result.into_event();
+                    let _ = self.pid_updates.send(pid.clone());
+                    outcome = Some(pid);
 
                     tokio::time::sleep(Duration::from_millis(25)).await;
                     errors = 0;
@@ -257,7 +253,6 @@ pub enum Obd2Event {
 pub struct Obd2Context {
     obd2: Obd2,
     app_context: AppContext,
-    obd2_pids_refreshed: watch::Sender<()>,
 }
 
 impl Obd2Context {

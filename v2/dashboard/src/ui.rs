@@ -48,14 +48,12 @@ pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHa
     });
 
     let weak = ui.as_weak();
-    // Own the receiver so `changed()` tracks the seen version across rounds.
-    let mut refreshed = app_context.obd2_pids_refreshed.clone();
+    let mut refreshed = app_context.subscribe_to_obd2_refreshes();
+    // Apply the current PID snapshot before waiting for the next refresh.
+    refreshed.mark_changed();
     slint::spawn_local(async move {
         let mut state = UiState::default();
-        loop {
-            if refreshed.changed().await.is_err() {
-                break; // the OBD2 loop is gone; nothing more will arrive
-            }
+        while refreshed.changed().await.is_ok() {
             let Some(ui) = weak.upgrade() else {
                 break; // the window was destroyed
             };
