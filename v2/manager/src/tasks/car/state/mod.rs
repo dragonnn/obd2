@@ -9,6 +9,7 @@ mod charging;
 mod ignition_off;
 mod shutdown;
 
+use charging::ChargingEvent;
 use shutdown::ShutdownEvent;
 
 #[derive(Debug, Clone, Format)]
@@ -18,6 +19,7 @@ pub enum CarEvent {
     Obd2Pid(Pid),
     Obd2PidSetResultAll(Obd2PidSets, bool),
     Obd2PidSetResultAny(Obd2PidSets, bool),
+    Charging(ChargingEvent),
     Shutdown(ShutdownEvent),
 }
 
@@ -45,6 +47,7 @@ statechart! {
             on(Obd2Pid(pid: Pid)) => pid;
             on(Obd2PidSetResultAll(set: Obd2PidSets, all_ok: bool)) => obd2_loop_end;
             on(every ignition_off::FALLBACK_CHECK_INTERVAL) => check_fallback_timeout;
+            on(Charging(ChargingEvent::Check(_))) => CheckCharging;
             on(Shutdown(ShutdownEvent::Requested(_))) => Shutdown;
         }
 
@@ -52,6 +55,25 @@ statechart! {
             entry: on_enter;
             exit: on_exit;
             on(IgnitionOff) => IgnitionOff;
+        }
+
+        state CheckCharging {
+            local: charging::CheckChargingContext;
+            entry: on_enter;
+            on(Obd2Pid(pid: Pid)) => pid;
+            on(Obd2PidSetResultAll(set: Obd2PidSets, all_ok: bool)) => obd2_loop_end;
+            on(Charging(ChargingEvent::Confirmed)) => Charging;
+            on(Charging(ChargingEvent::CheckTimedOut)) => IgnitionOff;
+            on(IgnitionOn) => IgnitionOn;
+        }
+
+        state Charging {
+            local: charging::ChargingContext;
+            entry: on_enter;
+            on(Obd2Pid(pid: Pid)) => pid;
+            on(Obd2PidSetResultAll(set: Obd2PidSets, all_ok: bool)) => obd2_loop_end;
+            on(Charging(ChargingEvent::Check(_))) => CheckCharging;
+            on(IgnitionOn) => IgnitionOn;
         }
 
         state Shutdown {

@@ -3,6 +3,7 @@ use types::Pid;
 
 use super::{
     CarEvent,
+    charging::ChargingEvent,
     shutdown::{ShutdownEvent, ShutdownRequest},
 };
 use crate::tasks::{
@@ -44,18 +45,18 @@ impl super::CarIgnitionOffActions for super::CarIgnitionOffActionContext<'_> {
     }
 
     async fn pid(&mut self, pid: Pid) {
-        match pid {
-            Pid::Icu2Pid(icu2) => self.local.car_is_open = icu2.is_open(),
-            Pid::Icu3Pid(icu3) if icu3.on_board_charger_wakeup_output => {
-                info!("would enter CheckCharging on ICU3 charger wakeup (car_is_open={})", self.local.car_is_open);
+        let check_charging = match pid {
+            Pid::Icu2Pid(icu2) => {
+                self.local.car_is_open = icu2.is_open();
+                false
             }
-            Pid::OnBoardChargerPid(obc) if obc.ac_input_current > 0.5 && obc.ac_input_voltage_rms > 20.0 => {
-                info!(
-                    "would enter CheckCharging on charger input ({} A, {} V RMS, car_is_open={})",
-                    obc.ac_input_current, obc.ac_input_voltage_rms, self.local.car_is_open
-                );
-            }
-            _ => {}
+            Pid::Icu3Pid(icu3) => icu3.on_board_charger_wakeup_output,
+            Pid::OnBoardChargerPid(charger) => charger.charging_input_active(),
+            _ => false,
+        };
+        if check_charging {
+            let car_is_open = self.local.car_is_open;
+            self.emit(CarEvent::Charging(ChargingEvent::Check(car_is_open))).unwrap();
         }
     }
 

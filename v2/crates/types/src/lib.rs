@@ -277,6 +277,12 @@ pub struct OnBoardChargerPid {
     pub pfc1_current_sensor_offset: f32,
 }
 
+impl OnBoardChargerPid {
+    pub fn charging_input_active(&self) -> bool {
+        self.ac_input_current > 0.5 && self.ac_input_voltage_rms > 20.0
+    }
+}
+
 #[derive(
     Debug, Format, DebugFields, Clone, Deserialize, Serialize, EnumDiscriminants, EnumIter,
 )]

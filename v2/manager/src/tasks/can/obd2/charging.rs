@@ -22,7 +22,8 @@ impl super::Obd2StateChargingActions for super::Obd2StateActionContext<'_> {
         let any_ok = results.iter().any(|&ok| ok);
 
         self.send_pid_set_results(Obd2PidSets::Charging, all_ok, any_ok).await;
-
-        info!("charging read result: {:?}", all_ok);
+        if !all_ok {
+            error!("charging read result: {:?}", all_ok);
+        }
     }
 }
