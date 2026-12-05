@@ -1114,6 +1114,7 @@ dependencies = [
  "rand 0.10.4",
  "static_cell",
  "statig",
+ "strum",
  "types",
 ]
 

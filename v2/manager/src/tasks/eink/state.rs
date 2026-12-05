@@ -14,13 +14,18 @@ use crate::board::eink::{DisplayRotation, Eink as BoardEink};
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 const STATUS_MARGIN: i32 = 6;
 
-#[derive(Debug, Clone)]
-pub enum EinkEvent {
+#[derive(Debug, Clone, strum::Display)]
+pub enum EinkCarState {
     IgnitionOn,
     IgnitionOff,
     Charging,
     CheckCharging,
     Shutdown,
+}
+
+#[derive(Debug, Clone)]
+pub enum EinkEvent {
+    CarState(EinkCarState),
 }
 
 pub struct EinkContext {
@@ -33,13 +38,15 @@ statechart! {
         events: EinkEvent;
         default(Sleep);
 
+        on(CarState(_)) => CarStateUpdate;
+
         state Sleep {
             entry: on_enter;
-            on(IgnitionOn) => display_state;
-            on(IgnitionOff) => display_state;
-            on(Charging) => display_state;
-            on(CheckCharging) => display_state;
-            on(Shutdown) => display_state;
+        }
+
+        state CarStateUpdate {
+            entry: display_state;
+            default(Sleep);
         }
     }
 }
@@ -50,15 +57,15 @@ impl EinkSleepActions for EinkActionContext<'_> {
         self.eink.power_off();
         info!("eink powered off");
     }
+}
 
+impl EinkCarStateUpdateActions for EinkActionContext<'_> {
     async fn display_state(&mut self) {
-        let label = match self.triggering_event().unwrap() {
-            EinkEvent::IgnitionOn => "IgnitionOn",
-            EinkEvent::IgnitionOff => "IgnitionOff",
-            EinkEvent::Charging => "Charging",
-            EinkEvent::CheckCharging => "CheckCharging",
-            EinkEvent::Shutdown => "Shutdown",
+        let Some(EinkEvent::CarState(state)) = self.triggering_event() else {
+            unreachable!("CarStateUpdate requires a car state event");
         };
+        let label = heapless::format!(32; "{state}").unwrap();
+        let label = label.as_str();
 
         let eink = &mut self.eink;
         let font = MonoTextStyle::new(&PROFONT_10_POINT, BinaryColor::On);
@@ -72,7 +79,6 @@ impl EinkSleepActions for EinkActionContext<'_> {
             eink.flush().await
         })
         .await;
-        eink.power_off();
 
         match result {
             Ok(Ok(())) => {}

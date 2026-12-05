@@ -92,7 +92,7 @@ impl CarIgnitionOnActions for CarActionContext<'_> {
         info!("ignition on enter");
         self.dashboard_event_sender.send(DashboardEvent::PowerOn).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn)).await.ok();
-        self.eink_event_sender.send(EinkEvent::IgnitionOn).await.ok();
+        self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::IgnitionOn)).await.ok();
     }
 
     async fn on_exit(&mut self) {

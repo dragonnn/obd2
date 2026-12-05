@@ -5,7 +5,7 @@ use types::Pid;
 use super::{
     CarChargingActionContext, CarChargingActions, CarCheckChargingActionContext, CarCheckChargingActions, CarEvent,
 };
-use crate::prelude::{EinkEvent, Obd2Event, Obd2PidSets};
+use crate::prelude::{EinkCarState, EinkEvent, Obd2Event, Obd2PidSets};
 
 const CAR_CLOSED_CHECK_SECONDS: u64 = 15;
 const CAR_OPEN_CHECK_SECONDS: u64 = 5 * 60;
@@ -41,7 +41,7 @@ impl CarCheckChargingActions for CarCheckChargingActionContext<'_> {
         self.local.charging_detected = false;
         info!("checking charging (car_is_open={})", self.local.car_is_open);
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::Charging)).await.ok();
-        self.eink_event_sender.send(EinkEvent::CheckCharging).await.ok();
+        self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::CheckCharging)).await.ok();
     }
 
     async fn pid(&mut self, pid: Pid) {
@@ -78,7 +78,7 @@ impl CarChargingActions for CarChargingActionContext<'_> {
         self.local.charger_seen = false;
         self.local.missed_charger_polls = 0;
         info!("charging enter");
-        self.eink_event_sender.send(EinkEvent::Charging).await.ok();
+        self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::Charging)).await.ok();
     }
 
     async fn pid(&mut self, pid: Pid) {
