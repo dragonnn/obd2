@@ -1,3 +1,8 @@
+use byte::TryWrite as _;
+use defmt::{error, info, warn};
+use embassy_nrf::{bind_interrupts, peripherals, radio};
+use ieee802154::mac::{FooterMode, FrameSerDesContext};
+
 bind_interrupts!(struct Ieee802154Irqs {
     RADIO => radio::InterruptHandler<peripherals::RADIO>;
 });
@@ -23,11 +28,7 @@ impl TryIeee802154Send for embassy_nrf::radio::ieee802154::Radio<'_> {
         self.try_send(tx_packet).await?;
         Ok(())
     }
-    async fn try_send_buffer(
-        &mut self,
-        packet: &[u8],
-        seq_number: &mut u8,
-    ) -> Result<(), embassy_nrf::radio::Error> {
+    async fn try_send_buffer(&mut self, packet: &[u8], seq_number: &mut u8) -> Result<(), embassy_nrf::radio::Error> {
         let chunks = packet.chunks(100);
         let chunks_count = chunks.len();
         warn!("Chunks count: {}", chunks_count);
@@ -58,10 +59,7 @@ impl TryIeee802154Send for embassy_nrf::radio::ieee802154::Radio<'_> {
             };
             let mut radio_tx_packet = radio::ieee802154::Packet::new();
             let mut tx_packet = [0; 256];
-            match frame.try_write(
-                &mut tx_packet,
-                &mut FrameSerDesContext::no_security(FooterMode::Explicit),
-            ) {
+            match frame.try_write(&mut tx_packet, &mut FrameSerDesContext::no_security(FooterMode::Explicit)) {
                 Ok(res) => {
                     radio_tx_packet.copy_from_slice(&tx_packet[0..res]);
                     info!("radio_tx_packet.len(): {}", radio_tx_packet.len());

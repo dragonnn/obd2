@@ -4,6 +4,7 @@
 
 mod can;
 pub mod eink;
+pub mod ieee802154;
 
 pub use can::{Can, Error as CanError};
 use defmt::{error, info, warn};
@@ -22,12 +23,8 @@ use embedded_alloc::LlffHeap as Heap;
 use static_cell::{ConstStaticCell, StaticCell};
 
 pub type SpiBus = Mutex<CriticalSectionRawMutex, Spim<'static>>;
-pub type SpiDevice<CS = Output<'static>> = embassy_embedded_hal::shared_bus::asynch::spi::SpiDevice<
-    'static,
-    CriticalSectionRawMutex,
-    Spim<'static>,
-    CS,
->;
+pub type SpiDevice<CS = Output<'static>> =
+    embassy_embedded_hal::shared_bus::asynch::spi::SpiDevice<'static, CriticalSectionRawMutex, Spim<'static>, CS>;
 
 static SPI_BUS: StaticCell<SpiBus> = StaticCell::new();
 static DASHBOARD_UART_RX: ConstStaticCell<[u8; 1024]> = ConstStaticCell::new([0; 1024]);
