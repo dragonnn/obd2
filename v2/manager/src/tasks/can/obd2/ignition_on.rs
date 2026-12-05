@@ -1,3 +1,5 @@
+use super::Obd2PidSets;
+
 impl super::Obd2StateIgnitionOnActions for super::Obd2StateActionContext<'_> {
     async fn on_enter(&mut self) {
         info!("obd2 ignition on enter");
@@ -25,7 +27,7 @@ impl super::Obd2StateIgnitionOnActions for super::Obd2StateActionContext<'_> {
         let all_ok = results.iter().all(|&ok| ok);
         let any_ok = results.iter().any(|&ok| ok);
 
-        self.send_pid_set_results(all_ok, any_ok).await;
+        self.send_pid_set_results(Obd2PidSets::IgnitionOn, all_ok, any_ok).await;
 
         if !any_ok {
             error!("obd2 pid error in handle_ignition_on");

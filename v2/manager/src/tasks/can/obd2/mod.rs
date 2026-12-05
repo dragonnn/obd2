@@ -195,9 +195,9 @@ impl Obd2Context {
         }
     }
 
-    async fn send_pid_set_results(&self, all_ok: bool, any_ok: bool) {
-        self.car_event_sender.send(CarEvent::Obd2PidSetResultAll(all_ok)).await.ok();
-        self.car_event_sender.send(CarEvent::Obd2PidSetResultAny(any_ok)).await.ok();
+    async fn send_pid_set_results(&self, set: Obd2PidSets, all_ok: bool, any_ok: bool) {
+        self.car_event_sender.send(CarEvent::Obd2PidSetResultAll(set, all_ok)).await.ok();
+        self.car_event_sender.send(CarEvent::Obd2PidSetResultAny(set, any_ok)).await.ok();
     }
 }
 
@@ -251,7 +251,7 @@ pub fn sender() -> Obd2StateSender {
 pub async fn run(mut obd2: Can) {
     Timer::after_millis(100).await;
     if let Err(err) = obd2.init().await {
-        error!("can listen init failed");
+        error!("obd2 can init failed: {}", err);
     }
     Timer::after_millis(100).await;
 

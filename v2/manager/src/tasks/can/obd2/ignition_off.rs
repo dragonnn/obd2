@@ -1,3 +1,5 @@
+use super::Obd2PidSets;
+
 impl super::Obd2StateIgnitionOffActions for super::Obd2StateActionContext<'_> {
     async fn on_enter(&mut self) {
         info!("obd2 ignition off enter");
@@ -18,7 +20,7 @@ impl super::Obd2StateIgnitionOffActions for super::Obd2StateActionContext<'_> {
         let all_ok = results.iter().all(|&ok| ok);
         let any_ok = charger_ok || results.iter().any(|&ok| ok);
 
-        self.send_pid_set_results(all_ok, any_ok).await;
+        self.send_pid_set_results(Obd2PidSets::IgnitionOff, all_ok, any_ok).await;
 
         if !all_ok {
             error!("ignition off result: {:?}", all_ok);
