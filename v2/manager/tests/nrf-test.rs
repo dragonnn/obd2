@@ -20,8 +20,8 @@ mod tests {
         primitives::{PrimitiveStyle, Rectangle},
         text::{Alignment, Baseline, Text, TextStyleBuilder},
     };
+    use manager::board::{self, Can, eink::PartialUpdate};
     use mcp251xfd::{Error, Frame, ReceivedFrame};
-    use nrf_manager::board::{self, Can, eink::PartialUpdate};
     use profont::PROFONT_12_POINT;
 
     #[test]
@@ -31,7 +31,7 @@ mod tests {
 
     #[test]
     async fn board() {
-        let _board = nrf_manager::board::setup();
+        let _board = board::setup();
         defmt::info!("hello world");
     }
 
@@ -89,7 +89,7 @@ mod tests {
     #[test]
     #[timeout(60)]
     async fn eink_partial_update() {
-        let total = 6;
+        let total = 7;
         let mut board = board::setup();
         let display = &mut board.eink;
         let width = 112;
@@ -98,22 +98,36 @@ mod tests {
         let y = (display.size().height - height) / 2;
 
         defmt::unwrap!(display.init().await, "E-ink init failed");
+        let marker = Rectangle::new(Point::new(4, 4), Size::new(8, 8));
+        marker.into_styled(PrimitiveStyle::with_fill(BinaryColor::On)).draw(display).unwrap();
         {
             let mut update = defmt::unwrap!(display.prepare_partial_update(x, y, width, height));
             draw_counter(&mut update, 0, total);
         }
         defmt::unwrap!(display.flush().await, "E-ink full refresh failed");
 
-        {
-            let mut update = defmt::unwrap!(display.prepare_partial_update(x, y, width, height));
-            let mut ticker = Ticker::every(Duration::from_secs(5));
-            for current in 1..=total {
-                ticker.next().await;
-                draw_counter(&mut update, current, total);
-                defmt::unwrap!(update.flush().await, "E-ink partial refresh failed");
+        let mut ticker = Ticker::every(Duration::from_secs(5));
+        for current in 1..=total {
+            display.power_off();
+            ticker.next().await;
+            defmt::unwrap!(display.wakeup().await, "E-ink wakeup failed");
+
+            if current > 1 {
+                // Leave an edit pending outside the region to check the full-refresh fallback.
+                marker.into_styled(PrimitiveStyle::with_fill(BinaryColor::Off)).draw(display).unwrap();
             }
+            let mut update = defmt::unwrap!(display.prepare_partial_update(x, y, width, height));
+            draw_counter(&mut update, current, total);
+            let started = Instant::now();
+            if current == 1 {
+                // Exercise the same full-frame drawing path as the car status task.
+                defmt::unwrap!(display.flush().await, "E-ink frame refresh failed");
+            } else {
+                defmt::unwrap!(update.flush().await, "E-ink region refresh failed");
+            }
+            defmt::info!("E-ink update {} took {} ms", current, started.elapsed().as_millis());
         }
-        defmt::unwrap!(display.sleep().await, "E-ink sleep failed");
+        display.power_off();
     }
 
     fn draw_counter(update: &mut PartialUpdate<'_>, current: u32, total: u32) {
@@ -180,7 +194,7 @@ mod tests {
     #[test]
     #[timeout(20)]
     async fn can() {
-        let mut board = nrf_manager::board::setup();
+        let mut board = board::setup();
         defmt::unwrap!(board.can_listen.init().await, "CAN LISTEN init failed");
         defmt::unwrap!(board.can_obd2.init().await, "OBD2 CAN init failed");
         defmt::unwrap!(board.can_listen.wake().await, "CAN LISTEN wake failed");

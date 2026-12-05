@@ -68,7 +68,7 @@ embedded-hal-bus = { version = "0.3.0", features = ["async"] }
 embedded-can = "0.4"
 embedded-graphics = "0.8.2"
 profont = "0.7.0"
-epdsi = { version = "0.10.3", default-features = false, features = ["defmt", "graphics"] }
+epdsi = { path = "../crates/epdsi", version = "0.10.3", default-features = false, features = ["defmt", "graphics"] }
 mcp251xfd = { path = "./crates/mcp251xfd-rs", features = ["async", "defmt"] }
 num-integer = { version = "0.1.47", default-features = false }
 ieee802154 = { version = "0.6.1", features = ["defmt"] }

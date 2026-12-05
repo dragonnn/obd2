@@ -132,7 +132,7 @@ pub fn setup() -> Board {
     uart_config.parity = uarte::Parity::Excluded;
 
     let mut spi_config = spim::Config::default();
-    spi_config.frequency = spim::Frequency::M1;
+    spi_config.frequency = spim::Frequency::M4;
     spi_config.mode = spim::MODE_0;
     spi_config.bit_order = spim::BitOrder::MsbFirst;
     spi_config.sck_drive = OutputDrive::HighDrive;

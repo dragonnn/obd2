@@ -4,7 +4,6 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::convert::Infallible;
 
-use defmt::{info, warn};
 use embassy_nrf::{
     Peri,
     gpio::{Input, Level, Output, OutputDrive, Pull},
@@ -12,7 +11,7 @@ use embassy_nrf::{
     peripherals::{P0_31, P1_04, P1_06},
 };
 use embassy_sync::blocking_mutex::CriticalSectionMutex;
-use embassy_time::{Delay, Duration, Timer, block_for};
+use embassy_time::{Delay, Duration, Instant, Timer};
 use embedded_graphics::{pixelcolor::BinaryColor, prelude::*};
 use embedded_hal::digital::{ErrorType, InputPin, OutputPin};
 use embedded_hal_async::digital::Wait;
@@ -26,6 +25,8 @@ pub const WIDTH: u32 = 122;
 pub const HEIGHT: u32 = 250;
 const ROW_BYTES: usize = WIDTH.div_ceil(8) as usize;
 pub const FRAME_BYTES: usize = ROW_BYTES * HEIGHT as usize;
+const MAX_PARTIAL_REFRESHES: u8 = 5;
+const MAX_FULL_REFRESH_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 // Zero-initialized so the framebuffer lives in RAM without a flash initializer.
 static FRAMEBUFFER: ConstStaticCell<[u8; FRAME_BYTES]> = ConstStaticCell::new([0; FRAME_BYTES]);
@@ -39,7 +40,7 @@ impl EpdPanel for Waveshare213 {
 }
 
 const DC_PIN: usize = 23; // P0.23 / J6.4, shared with the CAN controllers' SDO.
-// Two 1 MHz SPI clock periods on the 64 MHz nRF52840 core.
+// Two CAN SPI clock periods at 1 MHz on the 64 MHz nRF52840 core.
 const CAN_SDO_RELEASE_CYCLES: u32 = 128;
 
 type DisplaySpi = SpiDevice<ChipSelect>;
@@ -58,9 +59,11 @@ pub struct Eink {
     driver: PanelDriver,
     reset: Reset,
     frame: PageBuffer<'static>,
-    // Retain pixels already on the panel so byte-aligned writes preserve neighbors
-    // even when the main framebuffer has pending changes outside the requested region.
+    // The last confirmed image on the panel survives a HAT power cycle in nRF RAM.
     displayed: &'static mut [u8; FRAME_BYTES],
+    last_full_refresh: Option<Instant>,
+    partial_refreshes: u8,
+    // Both SSD1680 RAM planes contain the displayed image.
     has_base_frame: bool,
 }
 
@@ -74,12 +77,15 @@ impl Eink {
         let busy = Busy(Input::new(irq, Pull::None));
         let cs = ChipSelect {
             pin: Output::new(cs, Level::High, OutputDrive::HighDrive),
+            bus_frequency: pac::SPIM3.frequency().read(),
             miso_psel: pac::SPIM3.psel().miso().read(),
             miso_config: pac::P0.pin_cnf(DC_PIN).read(),
         };
         let reset = Reset::new(Output::new(rst, Level::Low, OutputDrive::Standard));
         let bus = SpiBusWrapper::new(SpiDevice::new(spi, cs), DataCommand, reset, busy);
-        let controller = Ssd1680Controller::for_panel::<Waveshare213>();
+        // RST also switches panel power on this HAT. Preserve the RAM and settings
+        // loaded between initialization and the partial refresh trigger.
+        let controller = Ssd1680Controller::for_panel::<Waveshare213>().with_partial_reset(false);
         let mut frame = PageBuffer::new(FRAMEBUFFER.take(), WIDTH, HEIGHT, 0);
         frame.clear_byte(0xFF);
         Self {
@@ -87,6 +93,8 @@ impl Eink {
             reset,
             frame,
             displayed: DISPLAYED_FRAME.take(),
+            last_full_refresh: None,
+            partial_refreshes: 0,
             has_base_frame: false,
         }
     }
@@ -94,21 +102,85 @@ impl Eink {
     /// Power up, reset, and initialize the display. Call again after power-off or deep sleep.
     pub async fn init(&mut self) -> Result<(), Error> {
         self.has_base_frame = false;
-        self.driver.init(&mut Delay).await?;
-        // Invert B/W RAM for display updates and retain the source-output mode.
-        self.driver
-            .bus_mut()
-            .send_command_with_data(0x21, &[0x08, 0x80])
-            .await?;
-        self.driver
-            .controller_mut()
-            .set_refresh_mode(Ssd1680RefreshMode::Full);
+        Self::init_driver(&mut self.driver).await
+    }
+
+    async fn init_driver(driver: &mut PanelDriver) -> Result<(), Error> {
+        driver.init(&mut Delay).await?;
+        // Invert both planes so identical old and new pixels have the same polarity.
+        driver.bus_mut().send_command_with_data(0x21, &[0x88, 0x80]).await?;
+        driver.controller_mut().set_refresh_mode(Ssd1680RefreshMode::Full);
         Ok(())
     }
 
-    /// Power up and reinitialize the display after power-off or deep sleep.
+    /// Reinitialize after power-off or deep sleep and restore the known image to controller RAM.
     pub async fn wakeup(&mut self) -> Result<(), Error> {
-        self.init().await
+        self.init().await?;
+        if self.last_full_refresh.is_some() {
+            Self::write_full_frame_pair(&mut self.driver, self.displayed).await?;
+            self.has_base_frame = true;
+        }
+        Ok(())
+    }
+
+    /// Return the timestamp to retain for a partial refresh. A cancelled refresh
+    /// leaves the cached image invalid so the next flush establishes a full frame.
+    fn begin_refresh(&mut self) -> Option<Instant> {
+        let has_base_frame = core::mem::take(&mut self.has_base_frame);
+        self.last_full_refresh.take().filter(|last| {
+            has_base_frame && self.partial_refreshes < MAX_PARTIAL_REFRESHES && last.elapsed() < MAX_FULL_REFRESH_AGE
+        })
+    }
+
+    fn finish_refresh(&mut self, previous_full_refresh: Option<Instant>) {
+        if let Some(last) = previous_full_refresh {
+            self.last_full_refresh = Some(last);
+            self.partial_refreshes += 1;
+        } else {
+            self.last_full_refresh = Some(Instant::now());
+            self.partial_refreshes = 0;
+        }
+        self.has_base_frame = true;
+    }
+
+    async fn write_full_frame_pair(driver: &mut PanelDriver, frame: &[u8]) -> Result<(), Error> {
+        driver.set_window(0, 0, WIDTH - 1, HEIGHT - 1).await?;
+        Self::write_frame_pair(driver, 0, 0, frame).await
+    }
+
+    async fn write_frame_pair(driver: &mut PanelDriver, x: u32, y: u32, frame: &[u8]) -> Result<(), Error> {
+        for channel in [ColorChannel::RedYellow, ColorChannel::BlackWhite] {
+            driver.set_cursor(x, y).await?;
+            driver.write_frame(channel, frame).await?;
+        }
+        Ok(())
+    }
+
+    async fn refresh_full(driver: &mut PanelDriver, frame: &[u8]) -> Result<(), Error> {
+        // An interrupted refresh can still be asserting BUSY.
+        Timer::after_millis(1).await;
+        driver.bus_mut().wait_busy(true).await?;
+        if driver.controller().refresh_mode() == Ssd1680RefreshMode::Partial {
+            Self::init_driver(driver).await?;
+        }
+        Self::write_full_frame_pair(driver, frame).await?;
+        driver.refresh(&mut Delay).await
+    }
+
+    async fn refresh_partial(
+        driver: &mut PanelDriver,
+        x: u32,
+        y: u32,
+        x_end: u32,
+        y_end: u32,
+        frame: &[u8],
+    ) -> Result<(), Error> {
+        driver.controller_mut().set_refresh_mode(Ssd1680RefreshMode::Partial);
+        driver.set_window(x, y, x_end, y_end).await?;
+        driver.set_cursor(x, y).await?;
+        driver.display_frame(ColorChannel::BlackWhite, frame, &mut Delay).await?;
+        // Sync both planes for further partial updates while the HAT stays on.
+        Self::write_frame_pair(driver, x, y, frame).await
     }
 
     /// Rotate subsequent drawing into the native framebuffer.
@@ -116,28 +188,19 @@ impl Eink {
         self.frame.set_rotation(rotation);
     }
 
-    /// Send the framebuffer to the panel and wait for a full refresh.
-    /// Initialize or wake the panel before calling this method.
+    /// Refresh the drawn frame. A known base frame enables partial refresh
+    /// until the count or age limit calls for a full refresh.
+    /// Initialize or wake the panel before flushing.
     pub async fn flush(&mut self) -> Result<(), Error> {
-        self.has_base_frame = false;
-        // An interrupted partial refresh can still be asserting BUSY.
-        Timer::after_millis(1).await;
-        self.driver.bus_mut().wait_busy(true).await?;
-        if self.driver.controller().refresh_mode() == Ssd1680RefreshMode::Partial {
-            self.init().await?;
-        }
-
-        let driver = &mut self.driver;
+        let previous_full_refresh = self.begin_refresh();
         let frame = self.frame.as_slice();
-        driver.set_window(0, 0, WIDTH - 1, HEIGHT - 1).await?;
-        driver.set_cursor(0, 0).await?;
-        driver.write_frame(ColorChannel::RedYellow, frame).await?;
-        driver.set_cursor(0, 0).await?;
-        driver
-            .display_frame(ColorChannel::BlackWhite, frame, &mut Delay)
-            .await?;
+        if previous_full_refresh.is_some() {
+            Self::refresh_partial(&mut self.driver, 0, 0, WIDTH - 1, HEIGHT - 1, frame).await?;
+        } else {
+            Self::refresh_full(&mut self.driver, frame).await?;
+        }
         self.displayed.copy_from_slice(frame);
-        self.has_base_frame = true;
+        self.finish_refresh(previous_full_refresh);
         Ok(())
     }
 
@@ -255,13 +318,13 @@ pub struct PartialUpdate<'a> {
 }
 
 impl PartialUpdate<'_> {
-    /// Refresh the requested region. A successful [`Eink::flush`] must establish
-    /// the base frame after startup, wakeup, or an interrupted refresh.
+    /// Apply the requested region to a known base frame. A full waveform is used
+    /// when the count or age limit expires, preserving pixels outside the region.
     pub async fn flush(&mut self) -> Result<(), PartialUpdateError> {
         if !self.eink.has_base_frame {
             return Err(PartialUpdateError::NeedsFullRefresh);
         }
-        self.eink.has_base_frame = false;
+        let previous_full_refresh = self.eink.begin_refresh();
         let x_start = self.x / 8 * 8;
         let x_end = self.x + self.size.width - 1;
         let y_end = self.y + self.size.height - 1;
@@ -279,31 +342,20 @@ impl PartialUpdate<'_> {
             frame[last] = (frame[last] & last_mask) | (displayed[byte_start + last] & !last_mask);
         }
 
-        let driver = &mut self.eink.driver;
-        driver
-            .controller_mut()
-            .set_refresh_mode(Ssd1680RefreshMode::Partial);
-        driver.set_window(x_start, self.y, x_end, y_end).await?;
-        driver.set_cursor(x_start, self.y).await?;
-        driver
-            .display_frame(ColorChannel::BlackWhite, &self.frame, &mut Delay)
-            .await?;
-
-        // Restore the RAM window after the refresh and sync both planes for the next update.
-        driver.set_window(x_start, self.y, x_end, y_end).await?;
-        for channel in [ColorChannel::BlackWhite, ColorChannel::RedYellow] {
-            driver.set_cursor(x_start, self.y).await?;
-            driver.write_frame(channel, &self.frame).await?;
+        if previous_full_refresh.is_some() {
+            Eink::refresh_partial(&mut self.eink.driver, x_start, self.y, x_end, y_end, &self.frame).await?;
         }
-        let displayed_rows = self
-            .eink
-            .displayed
-            .chunks_exact_mut(ROW_BYTES)
-            .skip(self.y as usize);
+
+        // The displayed image plus this region is the full-refresh fallback.
+        // The drawing buffer can contain edits outside this region.
+        let displayed_rows = self.eink.displayed.chunks_exact_mut(ROW_BYTES).skip(self.y as usize);
         for (frame, displayed) in self.frame.chunks_exact(self.stride).zip(displayed_rows) {
             displayed[byte_start..byte_start + self.stride].copy_from_slice(frame);
         }
-        self.eink.has_base_frame = true;
+        if previous_full_refresh.is_none() {
+            Eink::refresh_full(&mut self.eink.driver, self.eink.displayed).await?;
+        }
+        self.eink.finish_refresh(previous_full_refresh);
         Ok(())
     }
 }
@@ -436,6 +488,7 @@ impl Wait for Busy {
 
 struct ChipSelect {
     pin: Output<'static>,
+    bus_frequency: spim::regs::Frequency,
     miso_psel: shared::regs::Psel,
     miso_config: gpio::regs::PinCnf,
 }
@@ -451,6 +504,8 @@ impl OutputPin for ChipSelect {
         let spi = pac::SPIM3;
         spi.enable()
             .write(|w| w.set_enable(spim::vals::Enable::Disabled));
+        self.bus_frequency = spi.frequency().read();
+        spi.frequency().write(|w| w.set_frequency(spim::vals::Frequency::M4));
         spi.psel()
             .miso()
             .modify(|w| w.set_connect(shared::vals::Connect::Disconnected));
@@ -477,6 +532,7 @@ impl OutputPin for ChipSelect {
         self.pin.set_high();
         spi.enable()
             .write(|w| w.set_enable(spim::vals::Enable::Disabled));
+        spi.frequency().write_value(self.bus_frequency);
         pac::P0.pin_cnf(DC_PIN).write_value(self.miso_config);
         spi.psel().miso().write_value(self.miso_psel);
         spi.enable()
