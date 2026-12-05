@@ -1,4 +1,5 @@
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_time::Instant;
 use hsmc::statechart;
 use types::Pid;
 
@@ -11,13 +12,14 @@ pub enum CarEvent {
     IgnitionOn,
     IgnitionOff,
     Obd2Pid(Pid),
-    Obd2PidSetResultAll(bool),
-    Obd2PidSetResultAny(bool),
+    Obd2PidSetResultAll(Obd2PidSets, bool),
+    Obd2PidSetResultAny(Obd2PidSets, bool),
 }
 
 pub struct CarContext {
     lyra_event_sender: LyraSender,
     obd2_event_sender: Obd2Sender,
+    last_ignition_on: Option<Instant>,
 }
 
 statechart! {
@@ -36,10 +38,13 @@ statechart! {
             entry: on_enter;
             on(IgnitionOn) => IgnitionOn;
             on(Obd2Pid(pid: Pid)) => pid;
+            on(Obd2PidSetResultAll(set: Obd2PidSets, all_ok: bool)) => obd2_loop_end;
+            on(every ignition_off::FALLBACK_CHECK_INTERVAL) => check_fallback_timeout;
         }
 
         state IgnitionOn {
             entry: on_enter;
+            exit: on_exit;
             on(IgnitionOff) => IgnitionOff;
         }
     }
@@ -50,6 +55,10 @@ impl CarIgnitionOnActions for CarActionContext<'_> {
         info!("ignition on enter");
         self.lyra_event_sender.send(LyraEvent::PowerOn).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn)).await.ok();
+    }
+
+    async fn on_exit(&mut self) {
+        self.last_ignition_on = Some(Instant::now());
     }
 }
 
@@ -64,7 +73,11 @@ pub fn sender() -> CarSender {
 #[embassy_executor::task]
 pub async fn run() {
     info!("state task");
-    let ctx = CarContext { lyra_event_sender: lyra_event_sender(), obd2_event_sender: obd2_event_sender() };
+    let ctx = CarContext {
+        lyra_event_sender: lyra_event_sender(),
+        obd2_event_sender: obd2_event_sender(),
+        last_ignition_on: None,
+    };
     let mut machine = Car::new(ctx, &EVENT_CHAN);
     machine.run().await.unwrap();
     // `into_context()` still works after Embassy run exits cleanly.
