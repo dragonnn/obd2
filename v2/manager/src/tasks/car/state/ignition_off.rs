@@ -1,6 +1,10 @@
 use embassy_time::{Duration, Instant};
 use types::Pid;
 
+use super::{
+    CarEvent,
+    shutdown::{ShutdownEvent, ShutdownRequest},
+};
 use crate::tasks::{
     can::obd2::{Obd2Event, Obd2PidSets},
     lyra::state::LyraEvent,
@@ -83,15 +87,11 @@ impl super::CarIgnitionOffActions for super::CarIgnitionOffActionContext<'_> {
 }
 
 impl super::CarIgnitionOffActionContext<'_> {
-    fn check_shutdown(&mut self, timeout: Duration, reason: &str) {
-        // Report once per timeout window while Shutdown is a placeholder.
+    fn check_shutdown(&mut self, timeout: Duration, reason: &'static str) {
         if self.local.timeout_started_at.take_if(|started_at| started_at.elapsed() > timeout).is_some() {
-            info!(
-                "would enter Shutdown for {} min after a {} s timeout ({=str})",
-                self.local.shutdown_duration.as_secs() / 60,
-                timeout.as_secs(),
-                reason
-            );
+            let duration = self.local.shutdown_duration;
+            let request = ShutdownRequest { duration, timeout, reason };
+            self.emit(CarEvent::Shutdown(ShutdownEvent::Requested(request))).unwrap();
         }
     }
 }

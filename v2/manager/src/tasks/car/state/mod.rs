@@ -5,7 +5,11 @@ use types::Pid;
 
 use crate::prelude::*;
 
+mod charging;
 mod ignition_off;
+mod shutdown;
+
+use shutdown::ShutdownEvent;
 
 #[derive(Debug, Clone, Format)]
 pub enum CarEvent {
@@ -14,6 +18,7 @@ pub enum CarEvent {
     Obd2Pid(Pid),
     Obd2PidSetResultAll(Obd2PidSets, bool),
     Obd2PidSetResultAny(Obd2PidSets, bool),
+    Shutdown(ShutdownEvent),
 }
 
 pub struct CarContext {
@@ -40,12 +45,21 @@ statechart! {
             on(Obd2Pid(pid: Pid)) => pid;
             on(Obd2PidSetResultAll(set: Obd2PidSets, all_ok: bool)) => obd2_loop_end;
             on(every ignition_off::FALLBACK_CHECK_INTERVAL) => check_fallback_timeout;
+            on(Shutdown(ShutdownEvent::Requested(_))) => Shutdown;
         }
 
         state IgnitionOn {
             entry: on_enter;
             exit: on_exit;
             on(IgnitionOff) => IgnitionOff;
+        }
+
+        state Shutdown {
+            local: shutdown::ShutdownContext;
+            entry: on_enter;
+            during: local.wait_for_deadline();
+            on(Shutdown(ShutdownEvent::Elapsed)) => IgnitionOff;
+            on(IgnitionOn) => IgnitionOn;
         }
     }
 }
