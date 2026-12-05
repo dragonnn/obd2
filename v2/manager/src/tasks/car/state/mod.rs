@@ -25,6 +25,7 @@ pub enum CarEvent {
 
 pub struct CarContext {
     dashboard_event_sender: DashboardSender,
+    eink_event_sender: EinkSender,
     obd2_event_sender: Obd2Sender,
     last_ignition_on: Option<Instant>,
 }
@@ -91,6 +92,7 @@ impl CarIgnitionOnActions for CarActionContext<'_> {
         info!("ignition on enter");
         self.dashboard_event_sender.send(DashboardEvent::PowerOn).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn)).await.ok();
+        self.eink_event_sender.send(EinkEvent::IgnitionOn).await.ok();
     }
 
     async fn on_exit(&mut self) {
@@ -111,6 +113,7 @@ pub async fn run() {
     info!("state task");
     let ctx = CarContext {
         dashboard_event_sender: dashboard_event_sender(),
+        eink_event_sender: eink_event_sender(),
         obd2_event_sender: obd2_event_sender(),
         last_ignition_on: None,
     };

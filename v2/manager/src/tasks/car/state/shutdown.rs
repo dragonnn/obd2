@@ -2,7 +2,7 @@ use defmt::Format;
 use embassy_time::{Duration, Instant, Timer};
 
 use super::{CarEvent, CarShutdownActionContext, CarShutdownActions};
-use crate::prelude::{Obd2Event, Obd2PidSets};
+use crate::prelude::{EinkEvent, Obd2Event, Obd2PidSets};
 
 #[derive(Debug, Clone, Format)]
 pub enum ShutdownEvent {
@@ -48,5 +48,6 @@ impl CarShutdownActions for CarShutdownActionContext<'_> {
             request.reason
         );
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::None)).await.ok();
+        self.eink_event_sender.send(EinkEvent::Shutdown).await.ok();
     }
 }

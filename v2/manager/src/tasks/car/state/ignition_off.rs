@@ -9,6 +9,7 @@ use super::{
 use crate::tasks::{
     can::obd2::{Obd2Event, Obd2PidSets},
     dashboard::state::DashboardEvent,
+    eink::state::EinkEvent,
 };
 
 pub(super) const FALLBACK_CHECK_INTERVAL: hsmc::Duration = hsmc::Duration::from_secs(5);
@@ -42,6 +43,7 @@ impl super::CarIgnitionOffActions for super::CarIgnitionOffActionContext<'_> {
         info!("ignition off enter");
         self.dashboard_event_sender.send(DashboardEvent::PowerOff).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOff)).await.ok();
+        self.eink_event_sender.send(EinkEvent::IgnitionOff).await.ok();
     }
 
     async fn pid(&mut self, pid: Pid) {

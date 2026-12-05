@@ -16,6 +16,7 @@ use embassy_time::{Delay, Duration, Timer, block_for};
 use embedded_graphics::{pixelcolor::BinaryColor, prelude::*};
 use embedded_hal::digital::{ErrorType, InputPin, OutputPin};
 use embedded_hal_async::digital::Wait;
+pub use epdsi::graphics::buffer::DisplayRotation;
 use epdsi::{bus::EpdBusError, graphics::buffer::PageBuffer, prelude::*};
 use static_cell::{ConstStaticCell, StaticCell};
 
@@ -51,7 +52,7 @@ pub type Error = EpdBusError<
     Infallible,
 >;
 
-/// Monochrome drawing target with native panel coordinates. `On` encodes black in the framebuffer.
+/// Monochrome drawing target defaulting to native panel coordinates. `On` encodes black in the framebuffer.
 /// Call [`Self::flush`] to refresh the panel with black and white inverted.
 pub struct Eink {
     driver: PanelDriver,
@@ -110,6 +111,11 @@ impl Eink {
         self.init().await
     }
 
+    /// Rotate subsequent drawing into the native framebuffer.
+    pub fn set_rotation(&mut self, rotation: DisplayRotation) {
+        self.frame.set_rotation(rotation);
+    }
+
     /// Send the framebuffer to the panel and wait for a full refresh.
     /// Initialize or wake the panel before calling this method.
     pub async fn flush(&mut self) -> Result<(), Error> {
@@ -135,7 +141,7 @@ impl Eink {
         Ok(())
     }
 
-    /// Create a drawing target for an in-bounds, non-empty panel rectangle.
+    /// Create a drawing target for an in-bounds, non-empty rectangle in native panel coordinates.
     /// The target starts with the current framebuffer contents and uses coordinates
     /// relative to `(x, y)`. Drawing immediately updates the main framebuffer.
     pub fn prepare_partial_update(
@@ -195,7 +201,10 @@ impl Eink {
 
 impl OriginDimensions for Eink {
     fn size(&self) -> Size {
-        Size::new(WIDTH, HEIGHT)
+        match self.frame.rotation() {
+            DisplayRotation::Rotate0 | DisplayRotation::Rotate180 => Size::new(WIDTH, HEIGHT),
+            DisplayRotation::Rotate90 | DisplayRotation::Rotate270 => Size::new(HEIGHT, WIDTH),
+        }
     }
 }
 
@@ -207,7 +216,8 @@ impl DrawTarget for Eink {
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
-        self.frame.draw_iter(pixels)
+        let bounds = self.bounding_box();
+        self.frame.draw_iter(pixels.into_iter().filter(|Pixel(point, _)| bounds.contains(*point)))
     }
 
     fn clear(&mut self, color: Self::Color) -> Result<(), Self::Error> {
@@ -314,12 +324,13 @@ impl DrawTarget for PartialUpdate<'_> {
     {
         let mut frame =
             PageBuffer::new(&mut self.frame, self.stride as u32 * 8, self.size.height, 0);
+        let mut full_frame = PageBuffer::new(self.eink.frame.as_mut_slice(), WIDTH, HEIGHT, 0);
         for Pixel(point, color) in pixels {
             let (x, y) = (point.x as u32, point.y as u32);
             if x < self.size.width && y < self.size.height {
                 let black = color == BinaryColor::On;
                 frame.set_pixel(x + self.x % 8, y, black);
-                self.eink.frame.set_pixel(self.x + x, self.y + y, black);
+                full_frame.set_pixel(self.x + x, self.y + y, black);
             }
         }
         Ok(())
