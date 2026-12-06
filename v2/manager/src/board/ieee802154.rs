@@ -3,7 +3,7 @@ use defmt::{error, info, warn};
 use embassy_nrf::{bind_interrupts, peripherals, radio};
 use ieee802154::mac::{FooterMode, FrameSerDesContext};
 
-bind_interrupts!(struct Ieee802154Irqs {
+bind_interrupts!(pub(super) struct Ieee802154Irqs {
     RADIO => radio::InterruptHandler<peripherals::RADIO>;
 });
 

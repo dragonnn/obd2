@@ -4,16 +4,14 @@
 #[macro_use]
 extern crate defmt;
 
-use byte::TryWrite;
 use defmt::*;
 use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_nrf::{
-    Peri, bind_interrupts, peripherals, radio,
+    Peri, peripherals,
     wdt::{Config, Watchdog, WatchdogHandle},
 };
 use embassy_time::{Duration, Timer};
-use ieee802154::mac::{FooterMode, FrameSerDesContext};
 use manager::board;
 use panic_probe as _;
 
@@ -57,24 +55,11 @@ impl Wdg {
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    let board::Board {
-        pins,
-        spi: _spi,
-        can_listen,
-        can_obd2,
-        eink,
-        dashboard_uart,
-        ext_uart: _ext_uart,
-        radio: _radio,
-        wdt,
-    } = board::setup();
+    let board::Board { pins, spi: _spi, can_listen, can_obd2, eink, dashboard_uart, ext_uart: _ext_uart, radio, wdt } =
+        board::setup();
     let (mut wdg0, mut wdg1) = Wdg::new(wdt).await;
 
-    /*let mut ieee802154 = embassy_nrf::radio::ieee802154::Radio::new(_radio, Ieee802154Irqs);
-    ieee802154.set_channel(15);
-    ieee802154.set_cca(radio::ieee802154::Cca::CarrierSense);*/
     info!("Main loop");
-    //state::radio_task().await;
     let (rpc_server, rpc_sender) = tasks::dashboard::rpc::init(dashboard_uart, spawner);
     spawner.spawn(tasks::dashboard::rpc::run(rpc_server).unwrap());
     spawner.spawn(tasks::car::ignition::run(pins.ignition).unwrap());
@@ -83,6 +68,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(tasks::dashboard::state::run(pins.dashboard_power, rpc_sender).unwrap());
     spawner.spawn(tasks::can::obd2::run(can_obd2).unwrap());
     spawner.spawn(tasks::can::listen::run(can_listen).unwrap());
+    spawner.spawn(tasks::radio::run(radio).unwrap());
 
     loop {
         wdg0.pet().await;

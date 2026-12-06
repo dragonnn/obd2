@@ -14,6 +14,7 @@ use embassy_nrf::{
     buffered_uarte::{self, BufferedUarte},
     gpio::{Input, Level, Output, OutputDrive, Pull},
     peripherals,
+    radio::ieee802154::Radio,
     spim::{self, Spim},
     uarte::{self, Uarte},
 };
@@ -55,7 +56,7 @@ pub struct Board {
     // Buffered RX uses TIMER0, PPI_CH0/PPI_CH1 and PPI_GROUP0.
     pub dashboard_uart: BufferedUarte<'static>, // UARTE0, TX P0.22 / RX P1.00, Dashboard via U9
     pub ext_uart: Uarte<'static>,               // UARTE1, TX P0.04 / RX P0.05, J4.2 / J4.3
-    pub radio: Peri<'static, peripherals::RADIO>,
+    pub radio: Radio<'static>,
     pub wdt: Peri<'static, peripherals::WDT>,
 }
 
@@ -154,6 +155,9 @@ pub fn setup() -> Board {
     use embassy_nrf::pac::{self};
 
     let spi = SPI_BUS.init(Mutex::new(spi));
+    let mut radio = Radio::new(p.RADIO, ieee802154::Ieee802154Irqs);
+    radio.set_channel(15);
+
     let mut board = Board {
         pins,
         spi,
@@ -183,7 +187,7 @@ pub fn setup() -> Board {
             DASHBOARD_UART_TX.take(),
         ),
         ext_uart: Uarte::new(p.UARTE1, p.P0_05, p.P0_04, UartIrqs, uart_config),
-        radio: p.RADIO,
+        radio,
         wdt: p.WDT,
     };
 
