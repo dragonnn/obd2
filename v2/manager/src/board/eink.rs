@@ -1,9 +1,9 @@
 //! Waveshare 2.13-inch monochrome HAT (FPC-A002, SSD1680).
 
 use alloc::vec::Vec;
-use core::cell::RefCell;
-use core::convert::Infallible;
+use core::{cell::RefCell, convert::Infallible};
 
+use defmt::info;
 use embassy_nrf::{
     Peri,
     gpio::{Input, Level, Output, OutputDrive, Pull},
@@ -46,15 +46,10 @@ const CAN_SDO_RELEASE_CYCLES: u32 = 128;
 type DisplaySpi = SpiDevice<ChipSelect>;
 type DisplayBus = SpiBusWrapper<DisplaySpi, DataCommand, Reset, Busy>;
 type PanelDriver = EpdDriver<DisplayBus, Ssd1680Controller, Waveshare213>;
-pub type Error = EpdBusError<
-    <SpiDevice as embedded_hal::spi::ErrorType>::Error,
-    Infallible,
-    Infallible,
-    Infallible,
->;
+pub type Error = EpdBusError<<SpiDevice as embedded_hal::spi::ErrorType>::Error, Infallible, Infallible, Infallible>;
 
-/// Monochrome drawing target defaulting to native panel coordinates. `On` encodes black in the framebuffer.
-/// Call [`Self::flush`] to refresh the panel with black and white inverted.
+/// Monochrome drawing target defaulting to native panel coordinates.
+/// `On` draws black and `Off` draws white. Call [`Self::flush`] to refresh the panel.
 pub struct Eink {
     driver: PanelDriver,
     reset: Reset,
@@ -106,19 +101,21 @@ impl Eink {
     }
 
     async fn init_driver(driver: &mut PanelDriver) -> Result<(), Error> {
+        info!("eink controller init, pulsing RST");
         driver.init(&mut Delay).await?;
-        // Invert both planes so identical old and new pixels have the same polarity.
-        driver.bus_mut().send_command_with_data(0x21, &[0x88, 0x80]).await?;
         driver.controller_mut().set_refresh_mode(Ssd1680RefreshMode::Full);
+        info!("eink controller initialized, BUSY high={:?}", driver.bus_mut().busy_is_high());
         Ok(())
     }
 
     /// Reinitialize after power-off or deep sleep and restore the known image to controller RAM.
     pub async fn wakeup(&mut self) -> Result<(), Error> {
+        info!("eink wakeup, cached image={}", self.last_full_refresh.is_some());
         self.init().await?;
         if self.last_full_refresh.is_some() {
             Self::write_full_frame_pair(&mut self.driver, self.displayed).await?;
             self.has_base_frame = true;
+            info!("eink cached image restored to both RAM planes");
         }
         Ok(())
     }
@@ -159,12 +156,21 @@ impl Eink {
     async fn refresh_full(driver: &mut PanelDriver, frame: &[u8]) -> Result<(), Error> {
         // An interrupted refresh can still be asserting BUSY.
         Timer::after_millis(1).await;
+        info!("eink full refresh waiting for idle, BUSY high={:?}", driver.bus_mut().busy_is_high());
         driver.bus_mut().wait_busy(true).await?;
         if driver.controller().refresh_mode() == Ssd1680RefreshMode::Partial {
             Self::init_driver(driver).await?;
         }
         Self::write_full_frame_pair(driver, frame).await?;
-        driver.refresh(&mut Delay).await
+        info!("eink full refresh trigger, wrote {} bytes per plane", frame.len());
+        let started = Instant::now();
+        driver.refresh(&mut Delay).await?;
+        info!(
+            "eink full refresh finished in {} ms, BUSY high={:?}",
+            started.elapsed().as_millis(),
+            driver.bus_mut().busy_is_high(),
+        );
+        Ok(())
     }
 
     async fn refresh_partial(
@@ -178,7 +184,14 @@ impl Eink {
         driver.controller_mut().set_refresh_mode(Ssd1680RefreshMode::Partial);
         driver.set_window(x, y, x_end, y_end).await?;
         driver.set_cursor(x, y).await?;
+        info!("eink partial refresh start, {} bytes, BUSY high={:?}", frame.len(), driver.bus_mut().busy_is_high());
+        let started = Instant::now();
         driver.display_frame(ColorChannel::BlackWhite, frame, &mut Delay).await?;
+        info!(
+            "eink partial refresh finished in {} ms, BUSY high={:?}, syncing RAM planes",
+            started.elapsed().as_millis(),
+            driver.bus_mut().busy_is_high(),
+        );
         // Sync both planes for further partial updates while the HAT stays on.
         Self::write_frame_pair(driver, x, y, frame).await
     }
@@ -191,10 +204,25 @@ impl Eink {
     /// Refresh the drawn frame. A known base frame enables partial refresh
     /// until the count or age limit calls for a full refresh.
     /// Initialize or wake the panel before flushing.
+    pub async fn flush_full(&mut self) -> Result<(), Error> {
+        self.flush_inner(true).await
+    }
+
     pub async fn flush(&mut self) -> Result<(), Error> {
+        self.flush_inner(false).await
+    }
+
+    async fn flush_inner(&mut self, full: bool) -> Result<(), Error> {
+        info!(
+            "eink flush base_frame={} partials={}/{} last_full_age_s={:?}",
+            self.has_base_frame,
+            self.partial_refreshes,
+            MAX_PARTIAL_REFRESHES,
+            self.last_full_refresh.map(|last| last.elapsed().as_secs()),
+        );
         let previous_full_refresh = self.begin_refresh();
         let frame = self.frame.as_slice();
-        if previous_full_refresh.is_some() {
+        if previous_full_refresh.is_some() && !full {
             Self::refresh_partial(&mut self.driver, 0, 0, WIDTH - 1, HEIGHT - 1, frame).await?;
         } else {
             Self::refresh_full(&mut self.driver, frame).await?;
@@ -214,11 +242,7 @@ impl Eink {
         width: u32,
         height: u32,
     ) -> Result<PartialUpdate<'_>, PartialUpdateError> {
-        if width == 0
-            || height == 0
-            || x.saturating_add(width) > WIDTH
-            || y.saturating_add(height) > HEIGHT
-        {
+        if width == 0 || height == 0 || x.saturating_add(width) > WIDTH || y.saturating_add(height) > HEIGHT {
             return Err(PartialUpdateError::InvalidRegion);
         }
 
@@ -226,28 +250,13 @@ impl Eink {
         let stride = (x_end / 8 - x / 8 + 1) as usize;
         let len = stride * height as usize;
         let mut frame = Vec::new();
-        frame
-            .try_reserve_exact(len)
-            .map_err(|_| PartialUpdateError::OutOfMemory)?;
-        for row in self
-            .frame
-            .as_slice()
-            .chunks_exact(ROW_BYTES)
-            .skip(y as usize)
-            .take(height as usize)
-        {
+        frame.try_reserve_exact(len).map_err(|_| PartialUpdateError::OutOfMemory)?;
+        for row in self.frame.as_slice().chunks_exact(ROW_BYTES).skip(y as usize).take(height as usize) {
             let start = (x / 8) as usize;
             frame.extend_from_slice(&row[start..start + stride]);
         }
 
-        Ok(PartialUpdate {
-            eink: self,
-            x,
-            y,
-            size: Size::new(width, height),
-            stride,
-            frame,
-        })
+        Ok(PartialUpdate { eink: self, x, y, size: Size::new(width, height), stride, frame })
     }
 
     pub async fn sleep(&mut self) -> Result<(), Error> {
@@ -332,11 +341,7 @@ impl PartialUpdate<'_> {
         let first_mask = 0xff >> (self.x % 8);
         let last_mask = 0xff << (7 - x_end % 8);
         let last = self.stride - 1;
-        let displayed_rows = self
-            .eink
-            .displayed
-            .chunks_exact(ROW_BYTES)
-            .skip(self.y as usize);
+        let displayed_rows = self.eink.displayed.chunks_exact(ROW_BYTES).skip(self.y as usize);
         for (frame, displayed) in self.frame.chunks_exact_mut(self.stride).zip(displayed_rows) {
             frame[0] = (frame[0] & first_mask) | (displayed[byte_start] & !first_mask);
             frame[last] = (frame[last] & last_mask) | (displayed[byte_start + last] & !last_mask);
@@ -374,8 +379,7 @@ impl DrawTarget for PartialUpdate<'_> {
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
-        let mut frame =
-            PageBuffer::new(&mut self.frame, self.stride as u32 * 8, self.size.height, 0);
+        let mut frame = PageBuffer::new(&mut self.frame, self.stride as u32 * 8, self.size.height, 0);
         let mut full_frame = PageBuffer::new(self.eink.frame.as_mut_slice(), WIDTH, HEIGHT, 0);
         for Pixel(point, color) in pixels {
             let (x, y) = (point.x as u32, point.y as u32);
@@ -502,20 +506,16 @@ impl OutputPin for ChipSelect {
         // SpiDevice holds the bus mutex here, so both CAN chip selects are high.
         cortex_m::asm::delay(CAN_SDO_RELEASE_CYCLES);
         let spi = pac::SPIM3;
-        spi.enable()
-            .write(|w| w.set_enable(spim::vals::Enable::Disabled));
+        spi.enable().write(|w| w.set_enable(spim::vals::Enable::Disabled));
         self.bus_frequency = spi.frequency().read();
         spi.frequency().write(|w| w.set_frequency(spim::vals::Frequency::M4));
-        spi.psel()
-            .miso()
-            .modify(|w| w.set_connect(shared::vals::Connect::Disconnected));
+        spi.psel().miso().modify(|w| w.set_connect(shared::vals::Connect::Disconnected));
         pac::P0.pin_cnf(DC_PIN).write(|w| {
             w.set_dir(gpio::vals::Dir::Output);
             w.set_input(gpio::vals::Input::Disconnect);
             w.set_drive(gpio::vals::Drive::H0h1);
         });
-        spi.enable()
-            .write(|w| w.set_enable(spim::vals::Enable::Enabled));
+        spi.enable().write(|w| w.set_enable(spim::vals::Enable::Enabled));
         self.pin.set_low();
         Ok(())
     }
@@ -530,13 +530,11 @@ impl OutputPin for ChipSelect {
             while spi.events_stopped().read() == 0 {}
         }
         self.pin.set_high();
-        spi.enable()
-            .write(|w| w.set_enable(spim::vals::Enable::Disabled));
+        spi.enable().write(|w| w.set_enable(spim::vals::Enable::Disabled));
         spi.frequency().write_value(self.bus_frequency);
         pac::P0.pin_cnf(DC_PIN).write_value(self.miso_config);
         spi.psel().miso().write_value(self.miso_psel);
-        spi.enable()
-            .write(|w| w.set_enable(spim::vals::Enable::Enabled));
+        spi.enable().write(|w| w.set_enable(spim::vals::Enable::Enabled));
         Ok(())
     }
 }

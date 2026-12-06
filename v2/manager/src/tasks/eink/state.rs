@@ -1,21 +1,25 @@
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
-use embassy_time::{Duration, with_timeout};
+use embassy_time::{Duration as TimeDuration, Instant, with_timeout};
 use embedded_graphics::{
+    draw_target::DrawTargetExt,
     mono_font::MonoTextStyle,
     pixelcolor::BinaryColor,
     prelude::*,
+    primitives::Rectangle,
     text::{Alignment, Baseline, Text, TextStyleBuilder},
 };
-use hsmc::statechart;
+use hsmc::{Duration, statechart};
 use profont::PROFONT_9_POINT;
 
 use crate::{
-    board::eink::{DisplayRotation, Eink as BoardEink},
+    board::eink::{DisplayRotation, Eink as BoardEink, PartialUpdateError, WIDTH},
     tasks::dashboard::state::DashboardState,
 };
 
-const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
-const STATUS_MARGIN: i32 = 6;
+const REFRESH_TIMEOUT: TimeDuration = TimeDuration::from_secs(30);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+const STATUS_MARGIN: u32 = 6;
+const STATUS_ROW_HEIGHT: u32 = PROFONT_9_POINT.character_size.height.next_multiple_of(8);
 
 #[derive(Debug, Clone, Copy, strum::Display)]
 pub enum EinkCarState {
@@ -35,18 +39,22 @@ pub enum EinkEvent {
 
 pub struct EinkContext {
     eink: BoardEink,
-    car_state: EinkCarState,
-    dashboard_state: DashboardState,
+    needs_wakeup: bool,
 }
 
 statechart! {
     Eink {
         context: EinkContext;
         events: EinkEvent;
-        default(Sleep);
+        default(Init);
 
         on(CarState(_)) => StatusUpdate;
         on(DashboardState(_)) => StatusUpdate;
+
+        state Init {
+            entry: clear_display;
+            default(Idle);
+        }
 
         state Sleep {
             entry: on_enter;
@@ -54,56 +62,111 @@ statechart! {
 
         state StatusUpdate {
             entry: display_state;
-            default(Sleep);
+            default(Idle);
+        }
+
+        state Idle {
+            on(after IDLE_TIMEOUT) => Sleep;
+        }
+    }
+}
+
+impl EinkInitActions for EinkActionContext<'_> {
+    async fn clear_display(&mut self) {
+        info!("eink startup clear");
+        let result = with_timeout(REFRESH_TIMEOUT, async {
+            self.eink.init().await?;
+            self.eink.clear(BinaryColor::Off).unwrap();
+            self.eink.flush_full().await
+        })
+        .await;
+
+        self.needs_wakeup = !matches!(result, Ok(Ok(())));
+        match result {
+            Ok(Ok(())) => info!("eink startup clear complete"),
+            Ok(Err(error)) => warn!("eink startup clear failed: {}", error),
+            Err(_) => warn!("eink startup clear timed out"),
         }
     }
 }
 
 impl EinkSleepActions for EinkActionContext<'_> {
     async fn on_enter(&mut self) {
-        self.eink.set_rotation(DisplayRotation::Rotate90);
+        /*if !self.needs_wakeup {
+            match with_timeout(REFRESH_TIMEOUT, self.eink.flush_full()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => warn!("eink refresh before power-off failed: {}", error),
+                Err(_) => warn!("eink refresh before power-off timed out"),
+            }
+        }*/
         self.eink.power_off();
-        info!("eink powered off");
+        self.needs_wakeup = true;
+        info!("eink powered off, RST low");
     }
 }
 
 impl EinkStatusUpdateActions for EinkActionContext<'_> {
     async fn display_state(&mut self) {
-        match self.triggering_event() {
-            Some(EinkEvent::CarState(state)) => self.car_state = *state,
-            Some(EinkEvent::DashboardState(state)) => self.dashboard_state = *state,
-            None => unreachable!("StatusUpdate requires a state event"),
-        }
-        let parent = match self.dashboard_state {
-            DashboardState::CutPower | DashboardState::MinimumOffTime | DashboardState::ReadyToPowerOn => "PowerOff-",
-            DashboardState::Starting | DashboardState::Online | DashboardState::Retry => "PowerOn-",
-            DashboardState::AwaitShutdownAck | DashboardState::PingUntilSilent | DashboardState::WaitBeforePowerOff => {
-                "Stopping-"
+        let (row, label) = match self.triggering_event() {
+            Some(EinkEvent::CarState(state)) => (0, heapless::format!(64; "Car: {state}").unwrap()),
+            Some(EinkEvent::DashboardState(state)) => {
+                let parent = match state {
+                    DashboardState::CutPower | DashboardState::MinimumOffTime | DashboardState::ReadyToPowerOn => {
+                        "PowerOff-"
+                    }
+                    DashboardState::Starting | DashboardState::Online | DashboardState::Retry => "PowerOn-",
+                    DashboardState::AwaitShutdownAck
+                    | DashboardState::PingUntilSilent
+                    | DashboardState::WaitBeforePowerOff => "Stopping-",
+                    _ => "",
+                };
+                (1, heapless::format!(64; "Dashboard: {parent}{state:?}").unwrap())
             }
-            _ => "",
+            None => unreachable!("StatusUpdate requires a state event"),
         };
-        let label =
-            heapless::format!(64; "Car: {}\nDashboard: {parent}{:?}", self.car_state, self.dashboard_state).unwrap();
         let label = label.as_str();
 
+        let needs_wakeup = self.needs_wakeup;
+        info!("eink update {}, wakeup_required={}", label, needs_wakeup);
         let eink = &mut self.eink;
+        let row_offset = row * STATUS_ROW_HEIGHT;
+        // Rotate90 maps screen rows to native X. Align both windows to separate RAM bytes.
+        let row_top = WIDTH % 8 + row_offset;
+        let row_width = eink.size().width - 2 * STATUS_MARGIN;
+        let region =
+            Rectangle::new(Point::new(STATUS_MARGIN as i32, row_top as i32), Size::new(row_width, STATUS_ROW_HEIGHT));
+        eink.fill_solid(&region, BinaryColor::Off).unwrap();
+
         let font = MonoTextStyle::new(&PROFONT_9_POINT, BinaryColor::On);
         let style = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build();
-        let top_right = Point::new(eink.size().width as i32 - 1 - STATUS_MARGIN, STATUS_MARGIN);
-        eink.clear(BinaryColor::Off).unwrap();
-        Text::with_text_style(label, top_right, font, style).draw(eink).unwrap();
+        let top_right = Point::new(region.columns().end - 1, (STATUS_MARGIN + row_offset) as i32);
+        Text::with_text_style(label, top_right, font, style).draw(&mut eink.clipped(&region)).unwrap();
 
+        let panel_x = WIDTH - row_top - STATUS_ROW_HEIGHT;
+        let started = Instant::now();
         let result = with_timeout(REFRESH_TIMEOUT, async {
-            eink.wakeup().await?;
-            eink.flush().await
+            if needs_wakeup {
+                eink.wakeup().await?;
+            }
+            let result = {
+                let mut update = eink.prepare_partial_update(panel_x, STATUS_MARGIN, STATUS_ROW_HEIGHT, row_width)?;
+                update.flush().await
+            };
+            match result {
+                Err(PartialUpdateError::NeedsFullRefresh) => Ok(eink.flush().await?),
+                result => result,
+            }
         })
         .await;
 
+        // A failed or interrupted refresh needs a fresh initialization on the next update.
+        self.needs_wakeup = !matches!(result, Ok(Ok(())));
         match result {
-            Ok(Ok(())) => {}
+            Ok(Ok(())) => info!("eink update completed in {} ms", started.elapsed().as_millis()),
             Ok(Err(error)) => warn!("e-ink update for {} failed: {}", label, error),
             Err(_) => warn!("e-ink update for {} timed out", label),
         }
+        info!("eink idle, power-off in {} s without another update", IDLE_TIMEOUT.as_secs());
     }
 }
 
@@ -116,13 +179,10 @@ pub fn sender() -> EinkSender {
 }
 
 #[embassy_executor::task]
-pub async fn run(eink: BoardEink) {
+pub async fn run(mut eink: BoardEink) {
     info!("state task");
-    let ctx = EinkContext {
-        eink,
-        car_state: EinkCarState::AwaitIgnition,
-        dashboard_state: DashboardState::AwaitPowerRequest,
-    };
+    eink.set_rotation(DisplayRotation::Rotate90);
+    let ctx = EinkContext { eink, needs_wakeup: true };
     let mut machine = Eink::new(ctx, &EVENT_CHAN);
     machine.run().await.unwrap();
     // `into_context()` still works after Embassy run exits cleanly.
