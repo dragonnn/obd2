@@ -5,6 +5,7 @@
 mod can;
 mod dashboard_uart;
 pub mod eink;
+mod hfxo;
 pub mod ieee802154;
 
 pub use can::{Can, Error as CanError};
@@ -13,8 +14,8 @@ use defmt::{error, info, warn};
 pub use eink::Eink;
 use embassy_nrf::{
     Peri, bind_interrupts, buffered_uarte,
-    gpio::{Input, Level, Output, OutputDrive, Pull},
-    peripherals,
+    gpio::{Input, Level, Output, OutputDrive, Pin, Pull},
+    pac, peripherals,
     radio::ieee802154::Radio,
     spim::{self, Spim},
     uarte::{self, Uarte},
@@ -22,6 +23,7 @@ use embassy_nrf::{
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex};
 use embassy_time::Timer;
 use embedded_alloc::LlffHeap as Heap;
+pub use hfxo::Hfxo;
 use static_cell::{ConstStaticCell, StaticCell};
 
 pub type SpiBus = Mutex<CriticalSectionRawMutex, Spim<'static>>;
@@ -108,7 +110,8 @@ impl DashboardPower {
 /// Establish idle GPIO levels before initializing the CAN controllers.
 pub fn setup() -> Board {
     let mut config = embassy_nrf::config::Config::default();
-    config.hfclk_source = embassy_nrf::config::HfclkSource::ExternalXtal;
+    // The radio and dashboard UART request the high-frequency crystal as needed.
+    config.hfclk_source = embassy_nrf::config::HfclkSource::Internal;
     config.lfclk_source = embassy_nrf::config::LfclkSource::ExternalXtal;
     config.dcdc.reg0 = false;
     config.dcdc.reg0_voltage = None;
@@ -152,8 +155,11 @@ pub fn setup() -> Board {
     };
     let can_obd2_cs = Output::new(p.P0_07, Level::High, OutputDrive::HighDrive);
     let can_listen_cs = Output::new(p.P0_18, Level::High, OutputDrive::HighDrive);
+    let miso_pin = usize::from(p.P0_23.pin());
     let spi = Spim::new(p.SPI3, SpiIrqs, p.P0_19, p.P0_23, p.P0_21, spi_config);
-    use embassy_nrf::pac::{self};
+    // Bias the MCP2518FD SDO lines when idle. Eink saves this pin configuration
+    // and restores it after temporarily driving the pin as its D/C output.
+    pac::P0.pin_cnf(miso_pin).modify(|config| config.set_pull(pac::gpio::vals::Pull::Pulldown));
 
     let spi = SPI_BUS.init(Mutex::new(spi));
     let mut radio = Radio::new(p.RADIO, ieee802154::Ieee802154Irqs);

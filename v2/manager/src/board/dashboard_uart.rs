@@ -11,7 +11,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, pipe::Pipe, sig
 use embedded_io_async::{ErrorType, Read, Write};
 use static_cell::ConstStaticCell;
 
-use super::UartIrqs;
+use super::{Hfxo, UartIrqs};
 
 // Keep the I/O handles valid while the hardware driver is dropped between boots.
 type UartPipe = Pipe<CriticalSectionRawMutex, 256>;
@@ -45,7 +45,7 @@ impl DashboardUart {
     }
 
     /// Dropping the returned driver stops DMA and releases these resources for reuse.
-    pub fn open(&mut self) -> BufferedUarte<'_> {
+    pub fn open<'a>(&'a mut self, _clock: &'a Hfxo) -> BufferedUarte<'a> {
         BufferedUarte::new(
             self.uarte.reborrow(),
             self.timer.reborrow(),
@@ -76,10 +76,12 @@ impl DashboardUart {
     pub async fn run(mut self, mut connected: impl AsyncFnMut()) {
         loop {
             START.wait().await;
-            let (rx, tx) = self.open().split();
+            let clock = Hfxo::start().await;
+            let (rx, tx) = self.open(&clock).split();
             CHANGED.signal(());
             select(STOP.wait(), join3(connected(), receive(rx), transmit(tx))).await;
-            // Both driver halves have dropped before the statechart is notified.
+            // Both driver halves have dropped before releasing the clock.
+            drop(clock);
             RX_BYTES.clear();
             TX_BYTES.clear();
             RX_RESET.signal(());

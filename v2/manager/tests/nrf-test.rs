@@ -20,7 +20,7 @@ mod tests {
         primitives::{PrimitiveStyle, Rectangle},
         text::{Alignment, Baseline, Text, TextStyleBuilder},
     };
-    use manager::board::{self, Can, eink::PartialUpdate};
+    use manager::board::{self, Can, Hfxo, eink::PartialUpdate};
     use mcp251xfd::{Error, Frame, ReceivedFrame};
     use profont::PROFONT_12_POINT;
 
@@ -36,17 +36,27 @@ mod tests {
     }
 
     #[test]
-    fn dashboard_uart_reopens_after_drop() {
-        use embassy_nrf::pac::{UARTE0, uarte::vals::Enable};
+    async fn dashboard_uart_reopens_after_drop() {
+        use embassy_nrf::pac::{CLOCK, UARTE0, uarte::vals::Enable};
 
         let mut uart = board::setup().dashboard_uart;
         let enabled = || UARTE0.enable().read().enable();
+        let crystal_requested = || CLOCK.hfclkrun().read().status();
         defmt::assert!(enabled() == Enable::Disabled);
+        defmt::assert!(!crystal_requested());
         for _ in 0..2 {
-            let driver = uart.open();
+            let clock = Hfxo::start().await;
+            let driver = uart.open(&clock);
             defmt::assert!(enabled() == Enable::Enabled);
+            defmt::assert!(crystal_requested());
+            // Closing the UART during a radio slot must leave the crystal running.
+            let radio_clock = Hfxo::start().await;
             drop(driver);
+            drop(clock);
             defmt::assert!(enabled() == Enable::Disabled);
+            defmt::assert!(crystal_requested());
+            drop(radio_clock);
+            defmt::assert!(!crystal_requested());
         }
     }
 

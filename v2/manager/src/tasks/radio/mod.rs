@@ -11,6 +11,7 @@ use ieee802154::mac::{
         Beacon, BeaconOrder, GuaranteedTimeSlotInformation, PendingAddress, SuperframeOrder, SuperframeSpecification,
     },
 };
+use manager::board::Hfxo;
 use types::RxMessage;
 
 const SLEEP_LENGTH: Duration = Duration::from_secs(60);
@@ -39,14 +40,20 @@ impl ScheduledRadio {
             let start = epoch + Duration::from_ticks(slot_number * period);
             let end = start + SLOT_LENGTH;
             Timer::at(start).await;
-            if Instant::now() < end {
-                info!("Radio slot {} open", slot_number);
-                let beacon_sent = self.send_sync_beacon(slot_number as u32).await;
-                self.receive_until(end).await;
-                self.disable();
-                info!("Radio slot {} closed, sleeping (sync beacon sent = {})", slot_number, beacon_sent);
-            } else {
+            if Instant::now() >= end {
                 warn!("Radio slot {} missed", slot_number);
+            } else {
+                match with_deadline(end, Hfxo::start()).await {
+                    Ok(clock) if Instant::now() < end => {
+                        info!("Radio slot {} open", slot_number);
+                        let beacon_sent = self.send_sync_beacon(slot_number as u32).await;
+                        self.receive_until(end).await;
+                        self.disable();
+                        drop(clock);
+                        info!("Radio slot {} closed, sleeping (sync beacon sent = {})", slot_number, beacon_sent);
+                    }
+                    _ => warn!("Radio slot {} expired during crystal startup", slot_number),
+                }
             }
             // Skip elapsed slots so a delay does not shift the schedule.
             slot_number = epoch.elapsed().as_ticks() / period + 1;
@@ -159,12 +166,26 @@ impl ScheduledRadio {
     }
 
     fn disable(&mut self) {
-        // Embassy stops DMA when receive is cancelled, but can leave the radio in RXIDLE.
+        // Wait for DISABLED before releasing the clock. A cancelled receive
+        // can leave the radio in RXIDLE, and a beacon can still be ramping down.
         self.radio.clear_all_interrupts();
         let registers = pac::RADIO;
         registers.shorts().write(|_| {});
-        if matches!(registers.state().read().state(), RadioState::RxIdle | RadioState::TxIdle) {
-            registers.tasks_disable().write_value(1);
+        loop {
+            let state = registers.state().read().state();
+            match state {
+                RadioState::Disabled => return,
+                RadioState::RxDisable | RadioState::TxDisable => {}
+                RadioState::Rx | RadioState::Tx => {
+                    registers.tasks_stop().write_value(1);
+                    while registers.state().read().state() == state {}
+                }
+                _ => {
+                    registers.tasks_disable().write_value(1);
+                    while registers.state().read().state() != RadioState::Disabled {}
+                    return;
+                }
+            }
         }
     }
 }
