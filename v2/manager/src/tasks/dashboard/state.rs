@@ -4,7 +4,7 @@ use hsmc::{Duration, statechart};
 use postcard_rpc::header::VarSeq;
 use protocol::{ControlId, HostProbeTopic, ShutdownRequestTopic};
 
-use super::rpc::RpcSender;
+use super::rpc::{self, RpcSender};
 use crate::{
     board::DashboardPower,
     prelude::{EinkEvent, EinkSender, eink_event_sender},
@@ -120,6 +120,7 @@ impl DashboardContext {
         self.shutdown_id = None;
         self.dashboard_power.power_off().await;
         self.power_on_allowed_at = Instant::now() + MINIMUM_OFF_TIME;
+        rpc::stop().await;
     }
 }
 
@@ -270,6 +271,7 @@ impl DashboardStartingActions for DashboardActionContext<'_> {
         self.report_eink_state(DashboardState::Starting);
         self.pending_echo = None;
         self.missed_echoes = 0;
+        rpc::start().await;
         self.dashboard_power.power_on().await;
         info!("Dashboard power on; waiting for echo replies");
         self.probe(TX_TIMEOUT).await;

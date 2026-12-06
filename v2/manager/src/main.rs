@@ -60,8 +60,8 @@ async fn main(spawner: Spawner) {
     let (mut wdg0, mut wdg1) = Wdg::new(wdt).await;
 
     info!("Main loop");
-    let (rpc_server, rpc_sender) = tasks::dashboard::rpc::init(dashboard_uart, spawner);
-    spawner.spawn(tasks::dashboard::rpc::run(rpc_server).unwrap());
+    let (rpc_server, rpc_sender) = tasks::dashboard::rpc::init(&dashboard_uart, spawner);
+    spawner.spawn(tasks::dashboard::rpc::run(dashboard_uart, rpc_server).unwrap());
     spawner.spawn(tasks::car::ignition::run(pins.ignition).unwrap());
     spawner.spawn(tasks::car::state::run().unwrap());
     spawner.spawn(tasks::eink::state::run(eink).unwrap());

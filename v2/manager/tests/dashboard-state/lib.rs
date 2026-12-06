@@ -43,8 +43,9 @@ mod car {
 }
 
 pub mod board {
-    use embassy_time::{Duration, Timer};
     use std::sync::{Arc, Mutex};
+
+    use embassy_time::{Duration, Timer};
 
     #[derive(Clone, Default)]
     pub struct DashboardPower(pub Arc<Mutex<Vec<bool>>>, pub Option<Duration>);
@@ -71,8 +72,12 @@ pub mod dashboard {
     pub mod rpc {
         use std::sync::{Arc, Mutex};
 
-        use protocol::ControlId;
         use postcard_rpc::{Topic, header::VarSeq};
+        use protocol::ControlId;
+
+        pub(super) async fn start() {}
+
+        pub(super) async fn stop() {}
 
         #[derive(Clone, Default)]
         pub struct RpcSender(pub Arc<Mutex<Vec<(&'static str, ControlId)>>>);
@@ -88,32 +93,17 @@ pub mod dashboard {
             }
 
             pub fn last<T: Topic>(&self) -> ControlId {
-                self.0
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .rev()
-                    .find(|(path, _)| *path == T::PATH)
-                    .unwrap()
-                    .1
+                self.0.lock().unwrap().iter().rev().find(|(path, _)| *path == T::PATH).unwrap().1
             }
 
             pub fn count<T: Topic>(&self) -> usize {
-                self.0
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .filter(|(path, _)| *path == T::PATH)
-                    .count()
+                self.0.lock().unwrap().iter().filter(|(path, _)| *path == T::PATH).count()
             }
         }
     }
 
     pub mod state {
-        include!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../src/tasks/dashboard/state.rs"
-        ));
+        include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/tasks/dashboard/state.rs"));
 
         #[cfg(test)]
         mod tests {

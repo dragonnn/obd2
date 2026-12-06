@@ -3,15 +3,16 @@
 //! SWDCLK/SWDIO remain dedicated to debugging. Unconnected GPIOs are omitted.
 
 mod can;
+mod dashboard_uart;
 pub mod eink;
 pub mod ieee802154;
 
 pub use can::{Can, Error as CanError};
+pub use dashboard_uart::{DashboardUart, DashboardUartRx, DashboardUartTx};
 use defmt::{error, info, warn};
 pub use eink::Eink;
 use embassy_nrf::{
-    Peri, bind_interrupts,
-    buffered_uarte::{self, BufferedUarte},
+    Peri, bind_interrupts, buffered_uarte,
     gpio::{Input, Level, Output, OutputDrive, Pull},
     peripherals,
     radio::ieee802154::Radio,
@@ -53,9 +54,8 @@ pub struct Board {
     pub can_listen: Can, // CAN2/U15, CAN LISTEN
     pub can_obd2: Can,   // CAN1/U16, OBD2 CAN
     pub eink: Eink,      // Waveshare HAT on J6 and the shared SPI bus
-    // Buffered RX uses TIMER0, PPI_CH0/PPI_CH1 and PPI_GROUP0.
-    pub dashboard_uart: BufferedUarte<'static>, // UARTE0, TX P0.22 / RX P1.00, Dashboard via U9
-    pub ext_uart: Uarte<'static>,               // UARTE1, TX P0.04 / RX P0.05, J4.2 / J4.3
+    pub dashboard_uart: DashboardUart,
+    pub ext_uart: Uarte<'static>, // UARTE1, TX P0.04 / RX P0.05, J4.2 / J4.3
     pub radio: Radio<'static>,
     pub wdt: Peri<'static, peripherals::WDT>,
 }
@@ -173,19 +173,18 @@ pub fn setup() -> Board {
         ),
         // J6.3 NRF_SPI_CS, J6.2 NRF_SPI_IRQ, J6.1 NRF_SPI_RST.
         eink: Eink::new(spi, p.P0_31, p.P1_04, p.P1_06),
-        dashboard_uart: BufferedUarte::new(
-            p.UARTE0,
-            p.TIMER0,
-            p.PPI_CH0,
-            p.PPI_CH1,
-            p.PPI_GROUP0,
-            p.P1_00,
-            p.P0_22,
-            UartIrqs,
-            uart_config.clone(),
-            DASHBOARD_UART_RX.take(),
-            DASHBOARD_UART_TX.take(),
-        ),
+        dashboard_uart: DashboardUart {
+            uarte: p.UARTE0,
+            timer: p.TIMER0,
+            ppi_count: p.PPI_CH0,
+            ppi_restart: p.PPI_CH1,
+            ppi_group: p.PPI_GROUP0,
+            rxd: p.P1_00,
+            txd: p.P0_22,
+            config: uart_config.clone(),
+            rx_buffer: DASHBOARD_UART_RX.take(),
+            tx_buffer: DASHBOARD_UART_TX.take(),
+        },
         ext_uart: Uarte::new(p.UARTE1, p.P0_05, p.P0_04, UartIrqs, uart_config),
         radio,
         wdt: p.WDT,

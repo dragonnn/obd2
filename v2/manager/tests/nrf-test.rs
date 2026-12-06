@@ -36,6 +36,21 @@ mod tests {
     }
 
     #[test]
+    fn dashboard_uart_reopens_after_drop() {
+        use embassy_nrf::pac::{UARTE0, uarte::vals::Enable};
+
+        let mut uart = board::setup().dashboard_uart;
+        let enabled = || UARTE0.enable().read().enable();
+        defmt::assert!(enabled() == Enable::Disabled);
+        for _ in 0..2 {
+            let driver = uart.open();
+            defmt::assert!(enabled() == Enable::Enabled);
+            drop(driver);
+            defmt::assert!(enabled() == Enable::Disabled);
+        }
+    }
+
+    #[test]
     #[timeout(60)]
     async fn eink_hello_world() {
         let mut board = board::setup();
