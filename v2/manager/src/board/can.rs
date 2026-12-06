@@ -114,6 +114,7 @@ impl Can {
             intr & (1 << 30) != 0,
             intr & (1 << 14) != 0
         );
+        self.transceiver_shutdown.set_high();
         Ok(())
     }
 
