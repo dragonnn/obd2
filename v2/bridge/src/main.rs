@@ -8,12 +8,11 @@ use byte::TryRead;
 use byte::TryWrite;
 use defmt::*;
 use embassy_executor::Spawner;
-use embassy_futures::select::{select, Either::*};
-use embassy_nrf::peripherals::TIMER0;
+use embassy_futures::select::{Either::*, select};
 use embassy_nrf::uarte::UarteRxWithIdle;
 use embassy_nrf::uarte::UarteTx;
 use embassy_nrf::{
-    bind_interrupts,
+    Peri, bind_interrupts,
     gpio::{Input, Level, Output, OutputDrive, Pull},
     peripherals::{self, UARTE0},
     radio,
@@ -36,24 +35,19 @@ bind_interrupts!(struct Ieee802154Irqs {
     RADIO => radio::InterruptHandler<peripherals::RADIO>;
 });
 bind_interrupts!(struct UartIrqs {
-    UARTE0_UART0 => uarte::InterruptHandler<UARTE0>;
+    UARTE0 => uarte::InterruptHandler<UARTE0>;
 });
 
 pub struct Wdg(WatchdogHandle);
 
 impl Wdg {
-    pub async fn new(wdt: peripherals::WDT) -> (Self, Self) {
+    pub async fn new(wdt: Peri<'static, peripherals::WDT>) -> (Self, Self) {
         let mut config = Config::default();
+        config.timeout_ticks = 32768 * 120;
 
         #[cfg(not(debug_assertions))]
         {
-            config.timeout_ticks = 32768 * 120;
-            config.run_during_debug_halt = false;
-        }
-
-        #[cfg(debug_assertions)]
-        {
-            config.timeout_ticks = 32768 * 120;
+            config.action_during_debug_halt = embassy_nrf::wdt::HaltConfig::Pause;
         }
 
         let (_wdt, [handle, handle2]) = match Watchdog::try_new(wdt, config) {
@@ -80,9 +74,12 @@ impl Wdg {
 async fn main(spawner: Spawner) {
     let mut config = embassy_nrf::config::Config::default();
     config.hfclk_source = embassy_nrf::config::HfclkSource::ExternalXtal;
+    config.lfclk_source = embassy_nrf::config::LfclkSource::ExternalXtal;
+    // Thingy:91 ties VDD and VDDH to 1.8 V, so it uses REG1 in Normal Voltage mode.
+    config.dcdc.reg1 = true;
 
     let p = embassy_nrf::init(config);
-    let (mut wdg0, mut wdg1) = Wdg::new(p.WDT).await;
+    let (mut wdg0, wdg1) = Wdg::new(p.WDT).await;
 
     let mut ieee802154 = embassy_nrf::radio::ieee802154::Radio::new(p.RADIO, Ieee802154Irqs);
     ieee802154.set_channel(15);
@@ -91,13 +88,13 @@ async fn main(spawner: Spawner) {
     //txd - p0.19 -> MCU_IF7
     //rxd - p0.22 -> MCU_IF6
     let mut uart_config = uarte::Config::default();
-    uart_config.baudrate = uarte::Baudrate::BAUD1M;
-    uart_config.parity = uarte::Parity::INCLUDED;
-    let (mut send, mut receive) = Uarte::new(
+    uart_config.baudrate = uarte::Baudrate::Baud1m;
+    uart_config.parity = uarte::Parity::Included;
+    let (send, receive) = Uarte::new(
         p.UARTE0,
-        UartIrqs,
         p.P0_22, //rxd
         p.P0_19, //txd
+        UartIrqs,
         uart_config,
     )
     .split_with_idle(p.TIMER0, p.PPI_CH0, p.PPI_CH1);
@@ -117,8 +114,8 @@ async fn main(spawner: Spawner) {
     let mut rx_packet_seq = 0x00u8;
     let mut tx_packet_seq = 0x00u8;
 
-    unwrap!(spawner.spawn(uarte_send_task(send, uarte_send, wdg1)));
-    unwrap!(spawner.spawn(uarte_receive_task(receive, uarte_receive)));
+    spawner.spawn(unwrap!(uarte_send_task(send, uarte_send, wdg1)));
+    spawner.spawn(unwrap!(uarte_receive_task(receive, uarte_receive)));
 
     loop {
         let mut rx_packet = radio::ieee802154::Packet::new();
@@ -163,7 +160,9 @@ async fn main(spawner: Spawner) {
                                         } else {
                                             current_chunk = chunk;
                                             if current_chunk_count == chunk + 1 {
-                                                info!("Got all chunks, sending to uarte_send_channel_pub");
+                                                info!(
+                                                    "Got all chunks, sending to uarte_send_channel_pub"
+                                                );
                                                 uarte_send_channel_pub
                                                     .send(uarte_rx_packet.clone())
                                                     .await;
@@ -221,7 +220,7 @@ pub trait TryIeee802154Send {
     ) -> Result<(), embassy_nrf::radio::Error>;
 }
 
-impl TryIeee802154Send for embassy_nrf::radio::ieee802154::Radio<'_, peripherals::RADIO> {
+impl TryIeee802154Send for embassy_nrf::radio::ieee802154::Radio<'_> {
     async fn try_send_raw(
         &mut self,
         tx_packet: &mut radio::ieee802154::Packet,
@@ -288,7 +287,7 @@ static UARTE_SEND_CHANNEL: channel::Channel<CriticalSectionRawMutex, heapless::V
 
 #[embassy_executor::task]
 pub async fn uarte_send_task(
-    mut uarte_send: UarteTx<'static, UARTE0>,
+    mut uarte_send: UarteTx<'static>,
     mut uarte_send_gpio: Output<'static>,
     mut wdg1: Wdg,
 ) {
@@ -314,7 +313,7 @@ static UARTE_RECEIVE_CHANNEL: channel::Channel<
 
 #[embassy_executor::task]
 pub async fn uarte_receive_task(
-    mut uarte_receive: UarteRxWithIdle<'static, UARTE0, TIMER0>,
+    mut uarte_receive: UarteRxWithIdle<'static>,
     mut uarte_receive_gpio: Input<'static>,
 ) {
     let mut buffer = [0u8; 1024];

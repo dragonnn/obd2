@@ -109,6 +109,7 @@ impl DashboardPower {
 pub fn setup() -> Board {
     let mut config = embassy_nrf::config::Config::default();
     config.hfclk_source = embassy_nrf::config::HfclkSource::ExternalXtal;
+    config.lfclk_source = embassy_nrf::config::LfclkSource::ExternalXtal;
     config.dcdc.reg0 = false;
     config.dcdc.reg0_voltage = None;
     config.dcdc.reg1 = true;
