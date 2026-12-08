@@ -55,11 +55,12 @@ impl Wdg {
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    let board::Board { pins, spi: _spi, can_listen, can_obd2, eink, dashboard_uart, ext_uart: _ext_uart, radio, wdt } =
+    let board::Board { pins, spi, can_listen, can_obd2, eink, dashboard_uart, ext_uart: _ext_uart, radio, wdt } =
         board::setup();
     let (mut wdg0, mut wdg1) = Wdg::new(wdt).await;
 
     info!("Main loop");
+    spawner.spawn(spi_idle(spi).unwrap());
     let (rpc_server, rpc_sender) = tasks::dashboard::rpc::init(&dashboard_uart, spawner);
     spawner.spawn(tasks::dashboard::rpc::run(dashboard_uart, rpc_server).unwrap());
     spawner.spawn(tasks::car::ignition::run(pins.ignition).unwrap());
@@ -75,4 +76,9 @@ async fn main(spawner: Spawner) {
         wdg1.pet().await;
         embassy_time::Timer::after_secs(10).await;
     }
+}
+
+#[embassy_executor::task]
+async fn spi_idle(spi: &'static board::SpiBus) {
+    spi.run_idle().await;
 }

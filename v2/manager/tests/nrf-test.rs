@@ -36,6 +36,28 @@ mod tests {
     }
 
     #[test]
+    async fn spi_reopens_after_idle() {
+        use embassy_futures::select::select;
+        use embassy_nrf::pac::{P0, SPIM3, gpio::vals::Pull, spim::vals::Enable};
+
+        let board = board::setup();
+        let mut can = board.can_listen;
+        let enabled = || SPIM3.enable().read().enable();
+        select(board.spi.run_idle(), async {
+            for _ in 0..2 {
+                Timer::after_millis(350).await;
+                defmt::assert!(enabled() == Enable::Disabled);
+                defmt::assert!(P0.pin_cnf(23).read().pull() == Pull::Pulldown);
+                defmt::unwrap!(can.init().await, "CAN SPI access after idle failed");
+                defmt::assert!(enabled() == Enable::Enabled);
+                defmt::assert!(P0.pin_cnf(23).read().pull() == Pull::Pulldown);
+                defmt::unwrap!(can.sleep().await, "CAN sleep after SPI reopen failed");
+            }
+        })
+        .await;
+    }
+
+    #[test]
     async fn dashboard_uart_reopens_after_drop() {
         use embassy_nrf::pac::{CLOCK, UARTE0, uarte::vals::Enable};
 

@@ -19,7 +19,7 @@ pub use epdsi::graphics::buffer::DisplayRotation;
 use epdsi::{bus::EpdBusError, graphics::buffer::PageBuffer, prelude::*};
 use static_cell::{ConstStaticCell, StaticCell};
 
-use super::{SpiBus, SpiDevice};
+use super::{SpiBus, SpiDevice, spi::apply_spim3_disable_workaround};
 
 pub const WIDTH: u32 = 122;
 pub const HEIGHT: u32 = 250;
@@ -507,6 +507,7 @@ impl OutputPin for ChipSelect {
         cortex_m::asm::delay(CAN_SDO_RELEASE_CYCLES);
         let spi = pac::SPIM3;
         spi.enable().write(|w| w.set_enable(spim::vals::Enable::Disabled));
+        apply_spim3_disable_workaround();
         self.bus_frequency = spi.frequency().read();
         spi.frequency().write(|w| w.set_frequency(spim::vals::Frequency::M4));
         spi.psel().miso().modify(|w| w.set_connect(shared::vals::Connect::Disconnected));
@@ -522,15 +523,10 @@ impl OutputPin for ChipSelect {
 
     fn set_high(&mut self) -> Result<(), Self::Error> {
         let spi = pac::SPIM3;
-        // SpiDevice also calls this on cancellation. Stop EasyDMA before
-        // changing the pin assignment if the write future was dropped.
-        if spi.events_end().read() == 0 {
-            spi.events_stopped().write_value(0);
-            spi.tasks_stop().write_value(1);
-            while spi.events_stopped().read() == 0 {}
-        }
+        // The shared driver stops EasyDMA on cancellation before releasing CS.
         self.pin.set_high();
         spi.enable().write(|w| w.set_enable(spim::vals::Enable::Disabled));
+        apply_spim3_disable_workaround();
         spi.frequency().write_value(self.bus_frequency);
         pac::P0.pin_cnf(DC_PIN).write_value(self.miso_config);
         spi.psel().miso().write_value(self.miso_psel);

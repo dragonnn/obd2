@@ -7,6 +7,7 @@ mod dashboard_uart;
 pub mod eink;
 mod hfxo;
 pub mod ieee802154;
+mod spi;
 
 pub use can::{Can, Error as CanError};
 pub use dashboard_uart::{DashboardUart, DashboardUartRx, DashboardUartTx};
@@ -14,21 +15,17 @@ use defmt::{error, info, warn};
 pub use eink::Eink;
 use embassy_nrf::{
     Peri, bind_interrupts, buffered_uarte,
-    gpio::{Input, Level, Output, OutputDrive, Pin, Pull},
-    pac, peripherals,
+    gpio::{Input, Level, Output, OutputDrive, Pull},
+    peripherals,
     radio::ieee802154::Radio,
-    spim::{self, Spim},
+    spim,
     uarte::{self, Uarte},
 };
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex};
 use embassy_time::Timer;
 use embedded_alloc::LlffHeap as Heap;
 pub use hfxo::Hfxo;
+pub use spi::{SpiBus, SpiDevice};
 use static_cell::{ConstStaticCell, StaticCell};
-
-pub type SpiBus = Mutex<CriticalSectionRawMutex, Spim<'static>>;
-pub type SpiDevice<CS = Output<'static>> =
-    embassy_embedded_hal::shared_bus::asynch::spi::SpiDevice<'static, CriticalSectionRawMutex, Spim<'static>, CS>;
 
 static SPI_BUS: StaticCell<SpiBus> = StaticCell::new();
 static DASHBOARD_UART_RX: ConstStaticCell<[u8; 1024]> = ConstStaticCell::new([0; 1024]);
@@ -155,13 +152,7 @@ pub fn setup() -> Board {
     };
     let can_obd2_cs = Output::new(p.P0_07, Level::High, OutputDrive::HighDrive);
     let can_listen_cs = Output::new(p.P0_18, Level::High, OutputDrive::HighDrive);
-    let miso_pin = usize::from(p.P0_23.pin());
-    let spi = Spim::new(p.SPI3, SpiIrqs, p.P0_19, p.P0_23, p.P0_21, spi_config);
-    // Bias the MCP2518FD SDO lines when idle. Eink saves this pin configuration
-    // and restores it after temporarily driving the pin as its D/C output.
-    pac::P0.pin_cnf(miso_pin).modify(|config| config.set_pull(pac::gpio::vals::Pull::Pulldown));
-
-    let spi = SPI_BUS.init(Mutex::new(spi));
+    let spi = SPI_BUS.init(SpiBus::new(p.SPI3, p.P0_19, p.P0_23, p.P0_21, spi_config));
     let mut radio = Radio::new(p.RADIO, ieee802154::Ieee802154Irqs);
     radio.set_channel(15);
 

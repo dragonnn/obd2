@@ -15,9 +15,9 @@ use manager::board::Hfxo;
 use types::RxMessage;
 
 const SLEEP_LENGTH: Duration = Duration::from_secs(60);
-const SLOT_LENGTH: Duration = Duration::from_secs(2);
+const SLOT_LENGTH: Duration = Duration::from_secs(60);
 const SLOT_PERIOD: Duration = Duration::from_ticks(SLEEP_LENGTH.as_ticks() + SLOT_LENGTH.as_ticks());
-const MANAGER_ADDRESS: Address = Address::Short(PanId(0x4242), ShortAddress(0x2222));
+const MANAGER_ADDRESS: Address = Address::Short(PanId(0x2222), ShortAddress(0x2222));
 const MODEM_BRIDGE_ADDRESS: Address = Address::Short(PanId(0x2223), ShortAddress(0x2223));
 
 #[embassy_executor::task]
@@ -125,35 +125,66 @@ impl ScheduledRadio {
         while Instant::now() < end {
             match with_deadline(end, self.radio.receive(&mut self.packet)).await {
                 Ok(Ok(())) => {}
-                Ok(Err(_)) => continue,
+                Ok(Err(error)) => {
+                    warn!("Radio receive failed ({:?})", error);
+                    continue;
+                }
                 Err(_) => break,
             }
-            let Ok((frame, _)) = Frame::try_read(&self.packet, FooterMode::None) else {
-                continue;
+            warn!("radio got packet");
+            let frame = match Frame::try_read(&self.packet, FooterMode::None) {
+                Ok((frame, _)) => frame,
+                Err(error) => {
+                    warn!("Radio frame parse failed for {} bytes ({:?})", self.packet.len(), Debug2Format(&error));
+                    continue;
+                }
             };
+            warn!("radio got frame: {}", frame);
+            let seq = frame.header.seq;
             if frame.header.frame_type != FrameType::Data || frame.header.source != Some(MODEM_BRIDGE_ADDRESS) {
+                warn!(
+                    "Radio frame {} rejected (type {:?}, source {:?}, expected Data from {:?})",
+                    seq, frame.header.frame_type, frame.header.source, MODEM_BRIDGE_ADDRESS
+                );
                 continue;
             }
             // The bridge uses the destination PAN ID and short address for the chunk count and index.
             let Some(Address::Short(PanId(count), ShortAddress(index))) = frame.header.destination else {
+                warn!("Radio frame {} requires a short destination (got {:?})", seq, frame.header.destination);
                 continue;
             };
             // The nRF hardware strips the FCS. The bridge's two zero footer bytes are part of its payload.
             let Some((payload, _)) = frame.payload.split_last_chunk::<2>() else {
+                warn!("Radio frame {} has no complete bridge footer ({} payload bytes)", seq, frame.payload.len());
                 continue;
             };
 
             if index == 0 {
                 message.clear();
-            } else if next_chunk != Some((count, index, frame.header.seq)) {
+            } else if next_chunk != Some((count, index, seq)) {
+                warn!(
+                    "Radio chunk rejected (count {}, index {}, seq {}, expected {:?} as count, index, seq)",
+                    count, index, seq, next_chunk
+                );
                 continue;
             }
             if index >= count || message.extend_from_slice(payload).is_err() {
+                warn!(
+                    "Radio chunk index or buffer limit exceeded (seq {}, index {}, count {}, buffered {} bytes, chunk {} bytes, capacity {})",
+                    seq,
+                    index,
+                    count,
+                    message.len(),
+                    payload.len(),
+                    message.capacity()
+                );
                 next_chunk = None;
                 continue;
             }
             if index + 1 < count {
-                next_chunk = Some((count, index + 1, frame.header.seq.wrapping_add(1)));
+                let expected_seq = seq.wrapping_add(1);
+                next_chunk = Some((count, index + 1, expected_seq));
+                warn!("Radio awaiting next chunk (count {}, index {}, seq {})", count, index + 1, expected_seq);
                 continue;
             }
             next_chunk = None;
