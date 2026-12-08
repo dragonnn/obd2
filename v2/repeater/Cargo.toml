@@ -1,0 +1,29 @@
+[package]
+name = "repeater"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[[bin]]
+name = "repeater"
+path = "src/main.rs"
+test = false
+
+[profile.release]
+debug = 2
+
+[dependencies]
+byte = "0.2.7"
+cortex-m = { version = "0.7.10", features = ["critical-section-single-core"] }
+cortex-m-rt = { version = "0.7.7", features = ["set-vtor", "set-sp"] }
+embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread"] }
+embassy-futures = "0.1.2"
+embassy-nrf = { version = "0.11.0", features = ["nrf52840", "time-driver-rtc1"] }
+embassy-sync = "0.8.0"
+embassy-time = "0.5.1"
+embassy-usb = { version = "0.6.0", default-features = false }
+embassy-usb-logger = "0.6.0"
+ieee802154 = "0.6.1"
+log = "0.4"
+panic-halt = "1.0.0"
