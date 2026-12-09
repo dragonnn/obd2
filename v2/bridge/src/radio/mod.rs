@@ -76,6 +76,24 @@ struct ScheduledRadio {
     tx_sequence: u8,
 }
 
+#[derive(Clone, Copy)]
+struct SynchronizedSlot {
+    number: u32,
+    active_since: Instant,
+    next_guard: Instant,
+}
+
+impl SynchronizedSlot {
+    fn log(self, now: Instant) {
+        let end = now.min(self.next_guard);
+        info!(
+            "Radio synchronized to manager slot {} (active {} ms)",
+            self.number,
+            end.saturating_duration_since(self.active_since).as_millis()
+        );
+    }
+}
+
 impl ScheduledRadio {
     async fn run(mut self) -> ! {
         let mut next_probe = Instant::now();
@@ -85,8 +103,14 @@ impl ScheduledRadio {
             }
 
             let clock = Hfxo::start().await;
+            let active_since = Instant::now();
+            let mut synchronized_slot: Option<SynchronizedSlot> = None;
             loop {
                 let now = Instant::now();
+                if let Some(slot) = synchronized_slot.filter(|slot| now >= slot.next_guard) {
+                    synchronized_slot = None;
+                    slot.log(now);
+                }
                 self.log_search(now);
                 let end = match self.schedule.listen(now) {
                     Listen::Until(end) => end,
@@ -101,7 +125,7 @@ impl ScheduledRadio {
                 let probe = self.schedule.next_probe(now, next_probe);
                 if now >= probe {
                     next_probe = now + PROBE_PERIOD;
-                    self.send_sync(SyncReply::Probe).await;
+                    self.send_sync(SyncReply::Probe, false).await;
                     continue;
                 }
                 match select3(
@@ -111,7 +135,22 @@ impl ScheduledRadio {
                 )
                 .await
                 {
-                    Either3::First(Ok(())) => self.receive_frame().await,
+                    Either3::First(Ok(())) => {
+                        if let Some(number) = self.receive_frame().await {
+                            let (guard_start, next_guard) =
+                                self.schedule.synchronized_slot_bounds();
+                            let slot = SynchronizedSlot {
+                                number,
+                                active_since: active_since.max(guard_start),
+                                next_guard,
+                            };
+                            if let Some(previous) = synchronized_slot.replace(slot)
+                                && previous.number != number
+                            {
+                                previous.log(Instant::now());
+                            }
+                        }
+                    }
                     Either3::First(Err(error)) => warn!("Radio receive failed: {:?}", error),
                     Either3::Second(bytes) => self.transmit_modem(&bytes).await,
                     Either3::Third(()) => {}
@@ -119,6 +158,9 @@ impl ScheduledRadio {
             }
             self.disable();
             drop(clock);
+            if let Some(slot) = synchronized_slot {
+                slot.log(Instant::now());
+            }
             // Fragments must all arrive in one continuously open receive window.
             self.dashboard = DashboardMessage::default();
         }
@@ -153,35 +195,35 @@ impl ScheduledRadio {
         }
     }
 
-    async fn receive_frame(&mut self) {
+    async fn receive_frame(&mut self) -> Option<u32> {
         let received_at = Instant::now();
         let frame = match Frame::try_read(&self.packet, FooterMode::None) {
             Ok((frame, _)) => frame,
             Err(error) => {
                 warn!("Radio frame parse failed: {:?}", Debug2Format(&error));
-                return;
+                return None;
             }
         };
         if frame.header.source != Some(DASHBOARD_ADDRESS) {
-            return;
+            return None;
         }
         match frame.header.frame_type {
             FrameType::Beacon => {
-                if let Some(slot) = self.schedule.synchronize(received_at, frame.payload) {
-                    if self.logged_search_end.take().is_some() {
-                        info!(
-                            "Radio synchronized to manager slot {}. Leaving SYNC_SEARCH",
-                            slot
-                        );
-                    } else {
-                        info!("Radio synchronized to manager slot {}", slot);
-                    }
-                    self.send_sync(SyncReply::Ack(slot)).await;
+                let slot = self.schedule.synchronize(received_at, frame.payload)?;
+                let manager_pending = frame.header.frame_pending;
+                let bridge_pending = !UARTE_RECEIVE_CHANNEL.is_empty();
+                if self.logged_search_end.take().is_some() {
+                    info!("Leaving SYNC_SEARCH after manager beacon for slot {}", slot);
                 }
+                if self.send_sync(SyncReply::Ack(slot), bridge_pending).await {
+                    self.schedule
+                        .sync_ack_sent(Instant::now(), manager_pending || bridge_pending);
+                }
+                return Some(slot);
             }
             FrameType::Data => {
                 let Some(complete) = self.dashboard.push(&frame) else {
-                    return;
+                    return None;
                 };
                 // Keep the receiver awake from the first accepted fragment.
                 self.schedule.dashboard_traffic(received_at);
@@ -213,14 +255,15 @@ impl ScheduledRadio {
             }
             _ => {}
         }
+        None
     }
 
-    async fn send_sync(&mut self, reply: SyncReply) {
+    async fn send_sync(&mut self, reply: SyncReply, pending: bool) -> bool {
         let mut payload = [0; SyncReply::MAX_LEN];
         let frame = Frame {
             header: Header {
                 frame_type: FrameType::Beacon,
-                frame_pending: false,
+                frame_pending: pending,
                 ack_request: false,
                 pan_id_compress: false,
                 seq_no_suppress: false,
@@ -254,7 +297,7 @@ impl ScheduledRadio {
             Ok(len) => len,
             Err(error) => {
                 warn!("Radio sync encode failed: {:?}", Debug2Format(&error));
-                return;
+                return false;
             }
         };
         self.packet.copy_from_slice(&bytes[..len]);
@@ -263,7 +306,7 @@ impl ScheduledRadio {
             match self.radio.try_send(&mut self.packet).await {
                 Ok(()) => {
                     self.tx_sequence = self.tx_sequence.wrapping_add(1);
-                    return;
+                    return true;
                 }
                 // The repeater may still be forwarding the beacon we just acknowledged.
                 Err(Error::ChannelInUse)
@@ -278,11 +321,11 @@ impl ScheduledRadio {
                             slot
                         );
                     }
-                    return;
+                    return false;
                 }
                 Err(error) => {
                     warn!("Radio sync send failed: {:?}", error);
-                    return;
+                    return false;
                 }
             }
         }

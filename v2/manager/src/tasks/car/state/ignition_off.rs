@@ -73,7 +73,7 @@ impl super::CarIgnitionOffActions for super::CarIgnitionOffActionContext<'_> {
         } else if self.local.car_is_open {
             (2 * 60, "car open")
         } else {
-            (60, "car closed")
+            (10, "car closed")
         };
         self.check_shutdown(Duration::from_secs(seconds), reason);
     }

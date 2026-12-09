@@ -1,6 +1,7 @@
 use embassy_time::{Duration, Instant};
 use types::radio::{
     SLOT_LENGTH_SECS, SLOT_PERIOD_SECS, SYNC_GUARD_MS, SYNC_SEARCH_INTERVAL_SECS, SyncBeacon,
+    TRAFFIC_LISTEN_SECS,
 };
 
 const SLOT_PERIOD: Duration = Duration::from_secs(SLOT_PERIOD_SECS);
@@ -9,7 +10,7 @@ const SYNC_GUARD: Duration = Duration::from_millis(SYNC_GUARD_MS);
 const SYNC_SEARCH_INTERVAL: Duration = Duration::from_secs(SYNC_SEARCH_INTERVAL_SECS);
 const SHUTDOWN_LEAD: Duration = Duration::from_secs(30);
 const MESSAGE_IDLE: Duration = Duration::from_secs(120);
-const MODEM_LISTEN: Duration = Duration::from_secs(10);
+const TRAFFIC_LISTEN: Duration = Duration::from_secs(TRAFFIC_LISTEN_SECS);
 
 #[derive(Clone, Copy)]
 struct Window {
@@ -51,6 +52,7 @@ pub(super) struct Schedule {
     sync_search: PeriodicSlots,
     last_beacon: Option<(u32, Instant)>,
     shutdown: Option<Window>,
+    slot_until: Instant,
     hold_until: Instant,
 }
 
@@ -69,6 +71,7 @@ impl Schedule {
             },
             last_beacon: None,
             shutdown: None,
+            slot_until: now,
             hold_until: now,
         }
     }
@@ -88,9 +91,10 @@ impl Schedule {
         let until_next =
             Duration::from_millis(beacon.until_next_slot_ms.unwrap_or(beacon.period_ms).into());
         let next_start = now.saturating_add(until_next);
-        if let Some(remaining) = (until_next + length).checked_sub(period) {
-            self.hold_until = self.hold_until.max(now.saturating_add(remaining));
-        }
+        let remaining = (until_next + length)
+            .checked_sub(period)
+            .unwrap_or_default();
+        self.slot_until = now.saturating_add(remaining);
         self.last_beacon = Some((beacon.slot, now));
         self.slots = PeriodicSlots {
             first: next_start.saturating_sub(SYNC_GUARD),
@@ -105,6 +109,18 @@ impl Schedule {
             length: period * 2u32 + SYNC_GUARD,
         };
         Some(beacon.slot)
+    }
+
+    pub(super) fn sync_ack_sent(&mut self, now: Instant, pending: bool) {
+        self.slot_until = now;
+        if pending {
+            self.modem_sent(now);
+        }
+    }
+
+    pub(super) fn synchronized_slot_bounds(&self) -> (Instant, Instant) {
+        let next_guard = self.slots.first;
+        (next_guard.saturating_sub(self.slots.period), next_guard)
     }
 
     pub(super) fn next_probe(&self, now: Instant, scheduled_probe: Instant) -> Instant {
@@ -139,11 +155,11 @@ impl Schedule {
     }
 
     pub(super) fn modem_sent(&mut self, now: Instant) {
-        self.hold_until = self.hold_until.max(now.saturating_add(MODEM_LISTEN));
+        self.hold_until = self.hold_until.max(now.saturating_add(TRAFFIC_LISTEN));
     }
 
     pub(super) fn listen(&self, now: Instant) -> Listen {
-        let mut listen_until = self.hold_until;
+        let mut listen_until = self.hold_until.max(self.slot_until);
         let mut next_start = Instant::MAX;
         let windows = [
             Some(self.slots.current_or_next(now)),

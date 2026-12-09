@@ -11,6 +11,7 @@ extern crate alloc;
 #[macro_use]
 pub mod macros;
 pub mod pids;
+pub mod radio;
 
 use crate::macros::{DebugFields, Format};
 use alloc::string::String;
