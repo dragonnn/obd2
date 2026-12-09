@@ -1,0 +1,14 @@
+{
+    "rust-analyzer.cargo.target": "thumbv8m.base-none-eabi",
+    "rust-analyzer.checkOnSave.allTargets": false,
+    "cSpell.words": [
+        "Adxl",
+        "Dtls",
+        "gnss",
+        "lightwell",
+        "nmea",
+        "spim",
+        "TWIM",
+        "uarte"
+    ]
+}
