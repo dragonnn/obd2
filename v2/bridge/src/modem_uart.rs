@@ -11,7 +11,7 @@ use embassy_nrf::{
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Timer};
 
-use crate::{Wdg, hfxo::Hfxo};
+use crate::hfxo::Hfxo;
 
 bind_interrupts!(struct UartIrqs {
     UARTE0 => uarte::InterruptHandler<peripherals::UARTE0>;
@@ -43,7 +43,7 @@ pub(super) struct ModemUart {
 }
 
 #[embassy_executor::task]
-pub(super) async fn run(mut uart: ModemUart, mut watchdog: Wdg) {
+pub(super) async fn run(mut uart: ModemUart) {
     let mut config = uarte::Config::default();
     config.baudrate = uarte::Baudrate::Baud1m;
     config.parity = uarte::Parity::Included;
@@ -96,7 +96,6 @@ pub(super) async fn run(mut uart: ModemUart, mut watchdog: Wdg) {
             loop {
                 let data = UARTE_SEND_CHANNEL.receive().await;
                 transmitting.set(true);
-                watchdog.pet().await;
                 uart.tx_wake.set_high();
                 Timer::after(WAKE_DELAY).await;
                 match tx.write(&data).await {
