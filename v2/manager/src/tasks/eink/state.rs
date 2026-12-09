@@ -18,6 +18,8 @@ use crate::{
 
 const REFRESH_TIMEOUT: TimeDuration = TimeDuration::from_secs(30);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
+const BACKGROUND_COLOR: BinaryColor = BinaryColor::On;
+const FOREGROUND_COLOR: BinaryColor = BinaryColor::Off;
 const STATUS_MARGIN: u32 = 6;
 const STATUS_ROW_HEIGHT: u32 = PROFONT_9_POINT.character_size.height.next_multiple_of(8);
 
@@ -74,9 +76,9 @@ statechart! {
 impl EinkInitActions for EinkActionContext<'_> {
     async fn clear_display(&mut self) {
         info!("eink startup clear");
+        self.eink.clear(BACKGROUND_COLOR).unwrap();
         let result = with_timeout(REFRESH_TIMEOUT, async {
             self.eink.init().await?;
-            self.eink.clear(BinaryColor::Off).unwrap();
             self.eink.flush_full().await
         })
         .await;
@@ -135,9 +137,9 @@ impl EinkStatusUpdateActions for EinkActionContext<'_> {
         let row_width = eink.size().width - 2 * STATUS_MARGIN;
         let region =
             Rectangle::new(Point::new(STATUS_MARGIN as i32, row_top as i32), Size::new(row_width, STATUS_ROW_HEIGHT));
-        eink.fill_solid(&region, BinaryColor::Off).unwrap();
+        eink.fill_solid(&region, BACKGROUND_COLOR).unwrap();
 
-        let font = MonoTextStyle::new(&PROFONT_9_POINT, BinaryColor::On);
+        let font = MonoTextStyle::new(&PROFONT_9_POINT, FOREGROUND_COLOR);
         let style = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build();
         let top_right = Point::new(region.columns().end - 1, (STATUS_MARGIN + row_offset) as i32);
         Text::with_text_style(label, top_right, font, style).draw(&mut eink.clipped(&region)).unwrap();
