@@ -1,20 +1,26 @@
-//! Shared radio slot timing and short addresses.
+#![no_std]
 
+//! Shared radio timing, addresses, and synchronization messages.
+
+use embassy_time::Duration;
+use ieee802154::mac::{Address, PanId, ShortAddress};
 use serde::{Deserialize, Serialize};
 
-pub const SLEEP_LENGTH_SECS: u64 = 10;
-pub const SLOT_LENGTH_SECS: u64 = 1;
-pub const SLOT_PERIOD_SECS: u64 = SLEEP_LENGTH_SECS + SLOT_LENGTH_SECS;
-pub const SYNC_SEARCH_INTERVAL_SECS: u64 = 120;
-pub const SYNC_GUARD_MS: u64 = 50;
-pub const TRAFFIC_LISTEN_SECS: u64 = 10;
+mod sync_search;
+pub use sync_search::{PeriodicSlots, SearchEvent, SyncSearch, Window};
 
-// The radio protocol uses each value as both the PAN ID and the short address.
-pub const MANAGER_ADDRESS: u16 = 0x2222;
-pub const MODEM_BRIDGE_ADDRESS: u16 = 0x2223;
-pub const REPEATER_ADDRESS: u16 = 0x2224;
+pub const SLEEP_LENGTH: Duration = Duration::from_secs(10);
+pub const SLOT_LENGTH: Duration = Duration::from_secs(1);
+pub const SLOT_PERIOD: Duration =
+    Duration::from_ticks(SLEEP_LENGTH.as_ticks() + SLOT_LENGTH.as_ticks());
+pub const SYNC_SEARCH_INTERVAL: Duration = Duration::from_secs(120);
+pub const SYNC_GUARD: Duration = Duration::from_millis(50);
+pub const TRAFFIC_LISTEN: Duration = Duration::from_secs(10);
+pub const SYNC_PROBE_INTERVAL: Duration = Duration::from_secs(1);
 
-pub const SYNC_PROBE_INTERVAL_MS: u64 = 1000;
+pub const MANAGER_ADDRESS: Address = Address::Short(PanId(0x2222), ShortAddress(0x2222));
+pub const MODEM_BRIDGE_ADDRESS: Address = Address::Short(PanId(0x2223), ShortAddress(0x2223));
+pub const REPEATER_ADDRESS: Address = Address::Short(PanId(0x2224), ShortAddress(0x2224));
 
 const DISCOVERY_VERSION: u8 = 2;
 

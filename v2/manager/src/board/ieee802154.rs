@@ -1,8 +1,8 @@
+use ::radio::MODEM_BRIDGE_ADDRESS;
 use byte::TryWrite as _;
 use defmt::{error, info, warn};
 use embassy_nrf::{bind_interrupts, peripherals, radio};
-use ieee802154::mac::{Address, FooterMode, FrameSerDesContext, PanId, ShortAddress};
-use types::radio::MODEM_BRIDGE_ADDRESS;
+use ieee802154::mac::{FooterMode, FrameSerDesContext};
 
 bind_interrupts!(pub(super) struct Ieee802154Irqs {
     RADIO => radio::InterruptHandler<peripherals::RADIO>;
@@ -48,7 +48,7 @@ impl TryIeee802154Send for embassy_nrf::radio::ieee802154::Radio<'_> {
                         ieee802154::mac::PanId(chunks_count as u16),
                         ieee802154::mac::ShortAddress(c as u16),
                     )),
-                    source: Some(Address::Short(PanId(MODEM_BRIDGE_ADDRESS), ShortAddress(MODEM_BRIDGE_ADDRESS))),
+                    source: Some(MODEM_BRIDGE_ADDRESS),
                     auxiliary_security_header: None,
                 },
                 payload: chunk,

@@ -1,30 +1,21 @@
+use ::radio::{SLOT_PERIOD, SearchEvent, SyncSearch};
 use embassy_time::{Duration, Instant};
-use types::radio::SYNC_SEARCH_INTERVAL_SECS;
 
-use super::SLOT_PERIOD;
+pub(super) const SEARCH_LENGTH: Duration = SyncSearch::length(SLOT_PERIOD, Duration::MIN);
 
-pub(super) const SEARCH_LENGTH: Duration = Duration::from_ticks(SLOT_PERIOD.as_ticks() * 2);
-const SEARCH_INTERVAL: Duration = Duration::from_secs(SYNC_SEARCH_INTERVAL_SECS);
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum SearchEvent {
-    MissedAck { slot: u32, last_confirmed: u32 },
-    Retry,
-    TimedOut { retry_in: Duration },
-}
-
-pub(super) struct SyncSearch {
+pub(super) struct BridgeSync {
     until: Option<Instant>,
     retry_at: Instant,
     expected: Option<(u32, Instant)>,
     confirmed: Option<u32>,
 }
 
-impl SyncSearch {
+impl BridgeSync {
     pub(super) fn new(now: Instant) -> Self {
+        let search = SyncSearch::new(now, SLOT_PERIOD, Duration::MIN);
         Self {
-            until: Some(now + SEARCH_LENGTH),
-            retry_at: now + SEARCH_INTERVAL.max(SEARCH_LENGTH + SLOT_PERIOD),
+            until: Some(search.current_or_next(now).end),
+            retry_at: search.retry_at(),
             expected: None,
             confirmed: None,
         }

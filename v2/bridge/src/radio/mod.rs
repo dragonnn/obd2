@@ -1,5 +1,6 @@
 mod schedule;
 
+use ::radio::{MANAGER_ADDRESS, MODEM_BRIDGE_ADDRESS, SYNC_GUARD, SYNC_PROBE_INTERVAL, SyncReply};
 use byte::{TryRead as _, TryWrite as _};
 use defmt::{Debug2Format, info, warn};
 use embassy_futures::select::{Either3, select, select3};
@@ -19,10 +20,7 @@ use ieee802154::mac::{
         SuperframeSpecification,
     },
 };
-use types::{
-    State, TxFrame, TxMessage,
-    radio::{self as radio_config, SyncReply},
-};
+use types::{State, TxFrame, TxMessage};
 
 use crate::{
     hfxo::Hfxo,
@@ -34,19 +32,10 @@ bind_interrupts!(struct Irqs {
     RADIO => radio::InterruptHandler<peripherals::RADIO>;
 });
 
-// The manager and the legacy dashboard share the same source address.
-const DASHBOARD_ADDRESS: Address = Address::Short(
-    PanId(radio_config::MANAGER_ADDRESS),
-    ShortAddress(radio_config::MANAGER_ADDRESS),
-);
-const BRIDGE_ADDRESS: Address = Address::Short(
-    PanId(radio_config::MODEM_BRIDGE_ADDRESS),
-    ShortAddress(radio_config::MODEM_BRIDGE_ADDRESS),
-);
 const CHUNK_SIZE: usize = 100;
 // Separate the probes over successive attempts if both radios start transmitting together.
 const PROBE_PERIOD: Duration =
-    Duration::from_millis(radio_config::SYNC_PROBE_INTERVAL_MS + radio_config::SYNC_GUARD_MS / 4);
+    Duration::from_millis(SYNC_PROBE_INTERVAL.as_millis() + SYNC_GUARD.as_millis() / 4);
 
 #[embassy_executor::task]
 pub(super) async fn run(peripheral: Peri<'static, peripherals::RADIO>) {
@@ -204,7 +193,8 @@ impl ScheduledRadio {
                 return None;
             }
         };
-        if frame.header.source != Some(DASHBOARD_ADDRESS) {
+        // The manager and the legacy dashboard share the same source address.
+        if frame.header.source != Some(MANAGER_ADDRESS) {
             return None;
         }
         match frame.header.frame_type {
@@ -271,7 +261,7 @@ impl ScheduledRadio {
                 version: FrameVersion::Ieee802154_2003,
                 seq: self.tx_sequence,
                 destination: None,
-                source: Some(BRIDGE_ADDRESS),
+                source: Some(MODEM_BRIDGE_ADDRESS),
                 auxiliary_security_header: None,
             },
             content: FrameContent::Beacon(Beacon {
@@ -301,7 +291,7 @@ impl ScheduledRadio {
             }
         };
         self.packet.copy_from_slice(&bytes[..len]);
-        let retry_until = Instant::now() + Duration::from_millis(radio_config::SYNC_GUARD_MS);
+        let retry_until = Instant::now() + SYNC_GUARD;
         loop {
             match self.radio.try_send(&mut self.packet).await {
                 Ok(()) => {
@@ -357,7 +347,7 @@ impl ScheduledRadio {
                     version: FrameVersion::Ieee802154_2003,
                     seq: self.tx_sequence,
                     destination: Some(Address::Short(PanId(count), ShortAddress(index as u16))),
-                    source: Some(BRIDGE_ADDRESS),
+                    source: Some(MODEM_BRIDGE_ADDRESS),
                     auxiliary_security_header: None,
                 },
                 content: FrameContent::Data,

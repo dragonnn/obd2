@@ -78,6 +78,7 @@ strum = { version = "0.28", features = ["derive"], default-features = false }
 statig = { version = "0.4.1", features = ["async"] }
 embedded-alloc = "0.7.0"
 
+radio = { path = "../crates/radio" }
 types = { path = "../crates/types", features = ["id_obd2dashboard"]}
 
 [profile.release]

@@ -1,45 +1,11 @@
-use embassy_time::{Duration, Instant};
-use types::radio::{
-    SLOT_LENGTH_SECS, SLOT_PERIOD_SECS, SYNC_GUARD_MS, SYNC_SEARCH_INTERVAL_SECS, SyncBeacon,
-    TRAFFIC_LISTEN_SECS,
+use ::radio::{
+    PeriodicSlots, SLOT_LENGTH, SLOT_PERIOD, SYNC_GUARD, SyncBeacon, SyncSearch, TRAFFIC_LISTEN,
+    Window,
 };
+use embassy_time::{Duration, Instant};
 
-const SLOT_PERIOD: Duration = Duration::from_secs(SLOT_PERIOD_SECS);
-const SLOT_LENGTH: Duration = Duration::from_secs(SLOT_LENGTH_SECS);
-const SYNC_GUARD: Duration = Duration::from_millis(SYNC_GUARD_MS);
-const SYNC_SEARCH_INTERVAL: Duration = Duration::from_secs(SYNC_SEARCH_INTERVAL_SECS);
 const SHUTDOWN_LEAD: Duration = Duration::from_secs(30);
 const MESSAGE_IDLE: Duration = Duration::from_secs(120);
-const TRAFFIC_LISTEN: Duration = Duration::from_secs(TRAFFIC_LISTEN_SECS);
-
-#[derive(Clone, Copy)]
-struct Window {
-    start: Instant,
-    end: Instant,
-}
-
-struct PeriodicSlots {
-    first: Instant,
-    period: Duration,
-    length: Duration,
-}
-
-impl PeriodicSlots {
-    fn current_or_next(&self, now: Instant) -> Window {
-        let mut start = self.first;
-        if now >= start {
-            let phase = (now - start).as_ticks() % self.period.as_ticks();
-            start = now - Duration::from_ticks(phase);
-            if now >= start.saturating_add(self.length) {
-                start = start.saturating_add(self.period);
-            }
-        }
-        Window {
-            start,
-            end: start.saturating_add(self.length),
-        }
-    }
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Listen {
@@ -49,7 +15,7 @@ pub(super) enum Listen {
 
 pub(super) struct Schedule {
     slots: PeriodicSlots,
-    sync_search: PeriodicSlots,
+    sync_search: SyncSearch,
     last_beacon: Option<(u32, Instant)>,
     shutdown: Option<Window>,
     slot_until: Instant,
@@ -64,11 +30,7 @@ impl Schedule {
                 period: SLOT_PERIOD,
                 length: SLOT_LENGTH,
             },
-            sync_search: PeriodicSlots {
-                first: now,
-                period: SYNC_SEARCH_INTERVAL.max(SLOT_PERIOD * 3u32 + SYNC_GUARD),
-                length: SLOT_PERIOD * 2u32 + SYNC_GUARD,
-            },
+            sync_search: SyncSearch::new(now, SLOT_PERIOD, SYNC_GUARD),
             last_beacon: None,
             shutdown: None,
             slot_until: now,
@@ -103,11 +65,7 @@ impl Schedule {
         };
         // Each beacon postpones the search until the end of the next slot.
         // If that beacon is missed, stay in RX for two full periods immediately.
-        self.sync_search = PeriodicSlots {
-            first: next_start.saturating_add(length),
-            period: SYNC_SEARCH_INTERVAL.max(period * 3u32 + SYNC_GUARD),
-            length: period * 2u32 + SYNC_GUARD,
-        };
+        self.sync_search = SyncSearch::new(next_start.saturating_add(length), period, SYNC_GUARD);
         Some(beacon.slot)
     }
 
@@ -134,7 +92,7 @@ impl Schedule {
 
     pub(super) fn search_window(&self, now: Instant) -> (Instant, Instant, Option<u32>) {
         let search = self.sync_search.current_or_next(now);
-        let missed_slot = if search.start == self.sync_search.first {
+        let missed_slot = if search.start == self.sync_search.first() {
             self.last_beacon.map(|(slot, _)| slot.wrapping_add(1))
         } else {
             None

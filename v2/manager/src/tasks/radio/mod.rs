@@ -1,5 +1,10 @@
-mod sync_search;
+mod bridge_sync;
 
+use ::radio::{
+    MANAGER_ADDRESS, MODEM_BRIDGE_ADDRESS, REPEATER_ADDRESS, SLOT_LENGTH, SLOT_PERIOD, SYNC_GUARD, SYNC_PROBE_INTERVAL,
+    SearchEvent, SyncBeacon, SyncReply, TRAFFIC_LISTEN,
+};
+use bridge_sync::{BridgeSync, SEARCH_LENGTH};
 use byte::{TryRead as _, TryWrite as _};
 use defmt::{Debug2Format, debug, info, warn};
 use embassy_futures::select::{Either3, select3};
@@ -19,24 +24,9 @@ use ieee802154::mac::{
     },
 };
 use manager::board::Hfxo;
-use sync_search::{SEARCH_LENGTH, SearchEvent, SyncSearch};
-use types::{
-    RxMessage,
-    radio::{self as radio_config, SyncBeacon, SyncReply},
-};
+use types::RxMessage;
 
-const SLOT_LENGTH: Duration = Duration::from_secs(radio_config::SLOT_LENGTH_SECS);
-const SLOT_PERIOD: Duration = Duration::from_secs(radio_config::SLOT_PERIOD_SECS);
-const SYNC_GUARD: Duration = Duration::from_millis(radio_config::SYNC_GUARD_MS);
-const PROBE_PERIOD: Duration = Duration::from_millis(radio_config::SYNC_PROBE_INTERVAL_MS);
-const TRAFFIC_LISTEN: Duration = Duration::from_secs(radio_config::TRAFFIC_LISTEN_SECS);
 const SEND_RETRY_DELAY: Duration = Duration::from_millis(2);
-const MANAGER_ADDRESS: Address =
-    Address::Short(PanId(radio_config::MANAGER_ADDRESS), ShortAddress(radio_config::MANAGER_ADDRESS));
-const MODEM_BRIDGE_ADDRESS: Address =
-    Address::Short(PanId(radio_config::MODEM_BRIDGE_ADDRESS), ShortAddress(radio_config::MODEM_BRIDGE_ADDRESS));
-const REPEATER_ADDRESS: Address =
-    Address::Short(PanId(radio_config::REPEATER_ADDRESS), ShortAddress(radio_config::REPEATER_ADDRESS));
 
 /// Encoded application packets for the bridge, sent after it acknowledges the pending beacon.
 pub(crate) static OUTGOING_PACKETS: Channel<CriticalSectionRawMutex, Packet, 8> = Channel::new();
@@ -92,7 +82,7 @@ impl ScheduledRadio {
     async fn run(mut self) -> ! {
         info!("Radio slot every {} ms, {} ms long", SLOT_PERIOD.as_millis(), SLOT_LENGTH.as_millis());
         let epoch = Instant::now();
-        let mut search = SyncSearch::new(epoch);
+        let mut search = BridgeSync::new(epoch);
         info!("Radio SYNC_SEARCH started at boot for up to {} ms", SEARCH_LENGTH.as_millis());
         let mut next_slot = 0;
         let mut slot_end = epoch;
@@ -162,14 +152,14 @@ impl ScheduledRadio {
                 if now < slot_end {
                     let delay = (now - start >= SYNC_GUARD).then(|| slot_start(epoch, next_slot) - now);
                     self.send_sync_beacon(wire_slot, delay).await;
-                    next_probe = now + PROBE_PERIOD;
+                    next_probe = now + SYNC_PROBE_INTERVAL;
                 }
                 continue;
             }
 
             if searching && now >= next_probe {
                 self.send_sync_beacon(wire_slot, Some(next_start - now)).await;
-                next_probe = now + PROBE_PERIOD;
+                next_probe = now + SYNC_PROBE_INTERVAL;
                 continue;
             }
 
@@ -243,7 +233,7 @@ impl ScheduledRadio {
                         let received_at = Instant::now();
                         if received_at >= next_probe && received_at < next_start {
                             self.send_sync_beacon(wire_slot, Some(next_start - received_at)).await;
-                            next_probe = received_at + PROBE_PERIOD;
+                            next_probe = received_at + SYNC_PROBE_INTERVAL;
                         }
                     }
                     Some(Received::BridgeData) => {
