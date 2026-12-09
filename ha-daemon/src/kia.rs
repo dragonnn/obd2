@@ -12,7 +12,7 @@ use tokio::{
         mpsc::{UnboundedReceiver, UnboundedSender},
         Mutex,
     },
-    time::timeout,
+    time::{sleep_until, Instant},
 };
 use tokio_openssl::SslStream;
 use types::{RxFrame, TxFrame, TxMessage};
@@ -29,6 +29,13 @@ pub struct KiaHandler {
 #[derive(Debug)]
 struct PanicAssembly {
     chunks: Vec<Option<String>>,
+}
+
+struct PendingCustomFrame {
+    peer: SocketAddr,
+    pid: u16,
+    deadline: Instant,
+    response: rch::oneshot::Sender<types::Obd2Frame>,
 }
 
 impl KiaHandler {
@@ -324,9 +331,21 @@ impl KiaHandler {
         let mut peer = None;
 
         info!("KiaHandler listening on port: {}", self.config.kia.port);
+        let mut pending: Option<PendingCustomFrame> = None;
         let mut buffer = [0u8; 1024];
         loop {
-            let (n, new_peer) = socket.recv_from(&mut buffer).await?;
+            let (n, new_peer) = match &pending {
+                Some(request) => tokio::select! {
+                    biased;
+                    _ = sleep_until(request.deadline) => {
+                        warn!("Timed out waiting for CAN ID 0x{:03X} from {}", request.pid, request.peer);
+                        pending = None;
+                        continue;
+                    }
+                    incoming = socket.recv_from(&mut buffer) => incoming?,
+                },
+                None => socket.recv_from(&mut buffer).await?,
+            };
             let data = buffer[..n].to_vec();
             if let Some(duplicated) = &self.config.kia.duplicated {
                 socket.send_to(&data, duplicated).await?;
@@ -361,6 +380,14 @@ impl KiaHandler {
                             } else {
                                 info!("No ack needed for txmessage: {:?}", txmessage);
                             }
+
+                            if let TxFrame::Obd2Frame(frame) = txmessage.frame {
+                                if let Some(request) = pending.take_if(|request| {
+                                    request.peer == new_peer && request.pid == frame.pid
+                                }) {
+                                    let _ = request.response.send(frame);
+                                }
+                            }
                         }
                         Err(err) => {
                             error!("Error decrypting message: {:?}", err);
@@ -371,53 +398,24 @@ impl KiaHandler {
                     error!("Error deserializing message: {:?}", err);
                 }
             }
-            if let Ok((frame, tx_sended, tx_response)) = rpc_custom_frame_receiver.try_recv() {
-                let txmessage: types::RxMessage = types::RxFrame::Obd2Frame(frame).into();
-                let encrypted_message = txmessage.to_vec_encrypted().unwrap();
-                socket
-                    .send_to(encrypted_message.as_slice(), new_peer)
-                    .await?;
+            if pending.is_none() {
+                if let Ok((frame, tx_sended, tx_response)) = rpc_custom_frame_receiver.try_recv() {
+                    let pid = frame.pid;
+                    let txmessage: types::RxMessage = types::RxFrame::Obd2Frame(frame).into();
+                    let encrypted_message = txmessage.to_vec_encrypted().unwrap();
+                    socket
+                        .send_to(encrypted_message.as_slice(), new_peer)
+                        .await?;
 
-                tx_sended.send(()).unwrap();
-                let rx_frame =
-                    timeout(Duration::from_secs(120), socket.recv_from(&mut buffer)).await;
-                match rx_frame {
-                    Ok(Ok((n, _))) => {
-                        let data = buffer[..n].to_vec();
-                        match EncryptedMessage::deserialize(data) {
-                            Ok(encrypted_message) => {
-                                match TxMessage::decrypt_owned(&encrypted_message, &shared_key) {
-                                    Ok(txmessage) => {
-                                        info!("Received txframe: {:?}", txmessage);
-                                        match txmessage.frame {
-                                            types::TxFrame::Obd2Frame(obd2_frame) => {
-                                                tx_response.send(obd2_frame).unwrap();
-                                            }
-                                            _ => {
-                                                error!("Invalid txframe: {:?}", txmessage);
-                                            }
-                                        }
-                                    }
-                                    Err(err) => {
-                                        error!("Error decrypting message: {:?}", err);
-                                    }
-                                }
-                            }
-                            Err(err) => {
-                                error!("Error deserializing message: {:?}", err);
-                            }
-                        }
-                    }
-                    Ok(Err(err)) => {
-                        error!("Error receiving ack frame: {:?}", err);
-                    }
-                    Err(_) => {
-                        error!("Timeout waiting for ack frame");
-                    }
+                    pending = Some(PendingCustomFrame {
+                        peer: new_peer,
+                        pid,
+                        deadline: Instant::now() + Duration::from_secs(120),
+                        response: tx_response,
+                    });
+                    let _ = tx_sended.send(());
                 }
             }
         }
-
-        Ok(())
     }
 }
