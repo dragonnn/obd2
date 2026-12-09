@@ -4,28 +4,27 @@
 
 extern crate alloc;
 
+mod hfxo;
+mod modem_uart;
+
 use byte::TryRead;
 use byte::TryWrite;
 use defmt::*;
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either::*, select};
-use embassy_nrf::uarte::UarteRxWithIdle;
-use embassy_nrf::uarte::UarteTx;
 use embassy_nrf::{
     Peri, bind_interrupts,
     gpio::{Input, Level, Output, OutputDrive, Pull},
-    peripherals::{self, UARTE0},
-    radio,
-    uarte::{self, Uarte},
+    peripherals, radio,
     wdt::{Config, Watchdog, WatchdogHandle},
 };
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel;
 use embassy_time::Duration;
 use embassy_time::Timer;
 use embedded_alloc::LlffHeap as Heap;
+use hfxo::Hfxo;
 use ieee802154::mac::FooterMode;
 use ieee802154::mac::FrameSerDesContext;
+use modem_uart::{ModemUart, UARTE_RECEIVE_CHANNEL, UARTE_SEND_CHANNEL};
 use {defmt_rtt as _, panic_probe as _};
 
 #[global_allocator]
@@ -34,10 +33,6 @@ static HEAP: Heap = Heap::empty();
 bind_interrupts!(struct Ieee802154Irqs {
     RADIO => radio::InterruptHandler<peripherals::RADIO>;
 });
-bind_interrupts!(struct UartIrqs {
-    UARTE0 => uarte::InterruptHandler<UARTE0>;
-});
-
 pub struct Wdg(WatchdogHandle);
 
 impl Wdg {
@@ -73,36 +68,30 @@ impl Wdg {
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let mut config = embassy_nrf::config::Config::default();
-    config.hfclk_source = embassy_nrf::config::HfclkSource::ExternalXtal;
+    config.hfclk_source = embassy_nrf::config::HfclkSource::Internal;
     config.lfclk_source = embassy_nrf::config::LfclkSource::ExternalXtal;
     // Thingy:91 ties VDD and VDDH to 1.8 V, so it uses REG1 in Normal Voltage mode.
     config.dcdc.reg1 = true;
 
     let p = embassy_nrf::init(config);
+    // The continuously listening radio needs the crystal for the lifetime of the bridge.
+    let _radio_clock = Hfxo::start().await;
     let (mut wdg0, wdg1) = Wdg::new(p.WDT).await;
 
     let mut ieee802154 = embassy_nrf::radio::ieee802154::Radio::new(p.RADIO, Ieee802154Irqs);
     ieee802154.set_channel(15);
     ieee802154.set_cca(radio::ieee802154::Cca::CarrierSense);
     info!("Radio initialized");
-    //txd - p0.19 -> MCU_IF7
-    //rxd - p0.22 -> MCU_IF6
-    let mut uart_config = uarte::Config::default();
-    uart_config.baudrate = uarte::Baudrate::Baud1m;
-    uart_config.parity = uarte::Parity::Included;
-    let (send, receive) = Uarte::new(
-        p.UARTE0,
-        p.P0_22, //rxd
-        p.P0_19, //txd
-        UartIrqs,
-        uart_config,
-    )
-    .split_with_idle(p.TIMER0, p.PPI_CH0, p.PPI_CH1);
-
-    //receive  - p0.25 -> MCU_IF5
-    //send - p1.00 -> MCU_IF4
-    let uarte_send = Output::new(p.P1_00, Level::Low, OutputDrive::Standard);
-    let uarte_receive = Input::new(p.P0_25, Pull::Down);
+    let modem_uart = ModemUart {
+        uarte: p.UARTE0,
+        rxd: p.P0_22, // MCU_IF6
+        txd: p.P0_19, // MCU_IF7
+        timer: p.TIMER0,
+        ppi_rx_idle: p.PPI_CH0,
+        ppi_stop_rx: p.PPI_CH1,
+        rx_wake: Input::new(p.P0_25, Pull::Down), // MCU_IF5
+        tx_wake: Output::new(p.P1_00, Level::Low, OutputDrive::Standard), // MCU_IF4
+    };
     let ctx = ieee802154::mac::frame::FrameSerDesContext::no_security(FooterMode::None);
 
     let mut uarte_rx_packet: heapless::Vec<u8, 512> = heapless::Vec::new();
@@ -114,8 +103,7 @@ async fn main(spawner: Spawner) {
     let mut rx_packet_seq = 0x00u8;
     let mut tx_packet_seq = 0x00u8;
 
-    spawner.spawn(unwrap!(uarte_send_task(send, uarte_send, wdg1)));
-    spawner.spawn(unwrap!(uarte_receive_task(receive, uarte_receive)));
+    spawner.spawn(unwrap!(modem_uart::run(modem_uart, wdg1)));
 
     loop {
         let mut rx_packet = radio::ieee802154::Packet::new();
@@ -279,59 +267,6 @@ impl TryIeee802154Send for embassy_nrf::radio::ieee802154::Radio<'_> {
             *seq_number = seq_number.wrapping_add(1);
         }
         Ok(())
-    }
-}
-
-static UARTE_SEND_CHANNEL: channel::Channel<CriticalSectionRawMutex, heapless::Vec<u8, 512>, 128> =
-    channel::Channel::new();
-
-#[embassy_executor::task]
-pub async fn uarte_send_task(
-    mut uarte_send: UarteTx<'static>,
-    mut uarte_send_gpio: Output<'static>,
-    mut wdg1: Wdg,
-) {
-    let uarte_send_channel_sub = UARTE_SEND_CHANNEL.receiver();
-    loop {
-        let data = uarte_send_channel_sub.receive().await;
-        wdg1.pet().await;
-        uarte_send_gpio.set_high();
-        embassy_time::Timer::after(embassy_time::Duration::from_millis(2)).await;
-        if let Err(err) = uarte_send.write(&data).await {
-            error!("error sending data: {:?}", err);
-        }
-        uarte_send_gpio.set_low();
-        embassy_time::Timer::after(embassy_time::Duration::from_millis(2)).await;
-    }
-}
-
-static UARTE_RECEIVE_CHANNEL: channel::Channel<
-    CriticalSectionRawMutex,
-    heapless::Vec<u8, 1024>,
-    16,
-> = channel::Channel::new();
-
-#[embassy_executor::task]
-pub async fn uarte_receive_task(
-    mut uarte_receive: UarteRxWithIdle<'static>,
-    mut uarte_receive_gpio: Input<'static>,
-) {
-    let mut buffer = [0u8; 1024];
-    loop {
-        uarte_receive_gpio.wait_for_high().await;
-
-        match uarte_receive.read_until_idle(&mut buffer).await {
-            Ok(size) => {
-                let data = &buffer[..size];
-                warn!("received data: {=[u8]:a} with len: {}", data, size);
-                UARTE_RECEIVE_CHANNEL
-                    .send(unwrap!(heapless::Vec::from_slice(data)))
-                    .await;
-            }
-            Err(err) => {
-                error!("error reading data: {:?}", err);
-            }
-        }
     }
 }
 
