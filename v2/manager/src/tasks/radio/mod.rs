@@ -4,6 +4,7 @@ use ::radio::{
     MANAGER_ADDRESS, MODEM_BRIDGE_ADDRESS, REPEATER_ADDRESS, SLOT_LENGTH, SLOT_PERIOD, SYNC_GUARD, SYNC_PROBE_INTERVAL,
     SearchEvent, SyncBeacon, SyncReply, TRAFFIC_LISTEN,
 };
+pub use bridge_sync::RadioState;
 use bridge_sync::{BridgeSync, SEARCH_LENGTH};
 use byte::{TryRead as _, TryWrite as _};
 use defmt::{Debug2Format, debug, info, warn};
@@ -12,7 +13,7 @@ use embassy_nrf::{
     pac,
     radio::{
         Error as RadioError,
-        ieee802154::{Packet, Radio, RadioState},
+        ieee802154::{Packet, Radio, RadioState as PeripheralRadioState},
     },
 };
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
@@ -25,6 +26,8 @@ use ieee802154::mac::{
 };
 use manager::board::Hfxo;
 use types::RxMessage;
+
+use crate::prelude::{EinkEvent, EinkSender, eink_event_sender};
 
 const SEND_RETRY_DELAY: Duration = Duration::from_millis(2);
 
@@ -59,6 +62,7 @@ fn slot_start(epoch: Instant, slot: u64) -> Instant {
 pub async fn run(radio: Radio<'static>) {
     ScheduledRadio {
         radio,
+        eink_event_sender: eink_event_sender(),
         packet: Packet::new(),
         message: heapless::Vec::new(),
         next_chunk: None,
@@ -71,6 +75,7 @@ pub async fn run(radio: Radio<'static>) {
 
 struct ScheduledRadio {
     radio: Radio<'static>,
+    eink_event_sender: EinkSender,
     packet: Packet,
     message: heapless::Vec<u8, 1024>,
     next_chunk: Option<(u16, u16, u8)>,
@@ -96,7 +101,8 @@ impl ScheduledRadio {
 
         loop {
             let now = Instant::now();
-            match search.update(now) {
+            let search_event = search.update(now);
+            match search_event {
                 Some(SearchEvent::MissedAck { slot, last_confirmed }) => warn!(
                     "Radio sync lost after missing bridge ACK for slot {} (last confirmed slot {}). Entering SYNC_SEARCH for up to {} ms",
                     slot,
@@ -111,7 +117,11 @@ impl ScheduledRadio {
                 }
                 None => {}
             }
+
             let next_start = slot_start(epoch, next_slot);
+            if search_event.is_some() || now >= next_start {
+                let _ = self.eink_event_sender.try_send(EinkEvent::RadioState(search.state()));
+            }
             let guard_start = next_start.saturating_sub(SYNC_GUARD);
             let searching = search.active(now);
             let listen_until = slot_end.max(traffic_until);
@@ -216,6 +226,7 @@ impl ScheduledRadio {
                             traffic_until = traffic_until.max(confirmed_at + TRAFFIC_LISTEN);
                         }
                         if search.confirm(confirmed) {
+                            let _ = self.eink_event_sender.try_send(EinkEvent::RadioState(RadioState::Synced));
                             slot_end = confirmed_at;
                             confirmed_slot = Some(ConfirmedSlot {
                                 number: confirmed,
@@ -424,15 +435,15 @@ impl ScheduledRadio {
         loop {
             let state = registers.state().read().state();
             match state {
-                RadioState::Disabled => return,
-                RadioState::RxDisable | RadioState::TxDisable => {}
-                RadioState::Rx | RadioState::Tx => {
+                PeripheralRadioState::Disabled => return,
+                PeripheralRadioState::RxDisable | PeripheralRadioState::TxDisable => {}
+                PeripheralRadioState::Rx | PeripheralRadioState::Tx => {
                     registers.tasks_stop().write_value(1);
                     while registers.state().read().state() == state {}
                 }
                 _ => {
                     registers.tasks_disable().write_value(1);
-                    while registers.state().read().state() != RadioState::Disabled {}
+                    while registers.state().read().state() != PeripheralRadioState::Disabled {}
                     return;
                 }
             }

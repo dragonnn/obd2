@@ -3,6 +3,13 @@ use embassy_time::{Duration, Instant};
 
 pub(super) const SEARCH_LENGTH: Duration = SyncSearch::length(SLOT_PERIOD, Duration::MIN);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+pub enum RadioState {
+    Searching,
+    WaitingForRetry,
+    Synced,
+}
+
 pub(super) struct BridgeSync {
     until: Option<Instant>,
     retry_at: Instant,
@@ -60,6 +67,16 @@ impl BridgeSync {
 
     pub(super) fn active(&self, now: Instant) -> bool {
         self.until.is_some_and(|end| now < end)
+    }
+
+    pub(super) fn state(&self) -> RadioState {
+        if self.confirmed.is_some() {
+            RadioState::Synced
+        } else if self.until.is_some() {
+            RadioState::Searching
+        } else {
+            RadioState::WaitingForRetry
+        }
     }
 
     pub(super) fn next_change(&self, now: Instant) -> Instant {
