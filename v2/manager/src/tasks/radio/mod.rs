@@ -25,14 +25,42 @@ use ieee802154::mac::{
     },
 };
 use manager::board::Hfxo;
-use types::RxMessage;
+use types::{RxMessage, TxMessage};
 
 use crate::prelude::{EinkEvent, EinkSender, eink_event_sender};
 
 const SEND_RETRY_DELAY: Duration = Duration::from_millis(2);
+const TX_CHUNK_SIZE: usize = 100;
+// The bridge reassembles messages in a 512-byte buffer before forwarding them to the modem.
+const TX_MESSAGE_CAPACITY: usize = 512;
 
-/// Encoded application packets for the bridge, sent after it acknowledges the pending beacon.
-pub(crate) static OUTGOING_PACKETS: Channel<CriticalSectionRawMutex, Packet, 8> = Channel::new();
+/// Application messages for the bridge, sent after it acknowledges the pending beacon.
+pub(crate) static TX_PACKETS: Channel<CriticalSectionRawMutex, TxMessage, 8> = Channel::new();
+/// Application messages decoded from the bridge.
+pub(crate) static RX_PACKETS: Channel<CriticalSectionRawMutex, RxMessage, 8> = Channel::new();
+
+struct PendingMessage {
+    bytes: heapless::Vec<u8, TX_MESSAGE_CAPACITY>,
+    next_chunk: usize,
+}
+
+impl PendingMessage {
+    fn dequeue() -> Option<Self> {
+        let message = TX_PACKETS.try_receive().ok()?;
+        let bytes = match message.to_vec_encrypted() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                warn!("Radio message encode failed: {:?}", Debug2Format(&error));
+                return None;
+            }
+        };
+        let Ok(buffer) = heapless::Vec::from_slice(&bytes) else {
+            warn!("Radio message exceeds bridge capacity ({} bytes)", bytes.len());
+            return None;
+        };
+        Some(Self { bytes: buffer, next_chunk: 0 })
+    }
+}
 
 enum Received {
     Sync { reply: SyncReply, pending: bool },
@@ -66,7 +94,8 @@ pub async fn run(radio: Radio<'static>) {
         packet: Packet::new(),
         message: heapless::Vec::new(),
         next_chunk: None,
-        pending_packet: None,
+        pending_message: None,
+        tx_sequence: 0,
         advertised_pending: None,
     }
     .run()
@@ -79,7 +108,8 @@ struct ScheduledRadio {
     packet: Packet,
     message: heapless::Vec<u8, 1024>,
     next_chunk: Option<(u16, u16, u8)>,
-    pending_packet: Option<Packet>,
+    pending_message: Option<PendingMessage>,
+    tx_sequence: u8,
     advertised_pending: Option<u32>,
 }
 
@@ -204,7 +234,7 @@ impl ScheduledRadio {
             }
             let outgoing = async {
                 if can_send && now >= retry_send_at {
-                    OUTGOING_PACKETS.ready_to_receive().await;
+                    TX_PACKETS.ready_to_receive().await;
                 } else {
                     core::future::pending::<()>().await;
                 }
@@ -214,6 +244,12 @@ impl ScheduledRadio {
                     Some(Received::Sync { reply: SyncReply::Ack(confirmed), pending }) if confirmed == wire_slot => {
                         let confirmed_at = Instant::now();
                         if self.advertised_pending == Some(confirmed) {
+                            if confirmed_at >= send_until
+                                && let Some(message) = &mut self.pending_message
+                            {
+                                // The bridge may have cleared its reassembly buffer while asleep.
+                                message.next_chunk = 0;
+                            }
                             self.advertised_pending = None;
                             send_until = confirmed_at + TRAFFIC_LISTEN;
                             traffic_until = traffic_until.max(send_until);
@@ -259,19 +295,56 @@ impl ScheduledRadio {
     }
 
     fn outgoing_pending(&self) -> bool {
-        self.pending_packet.is_some() || !OUTGOING_PACKETS.is_empty()
+        self.pending_message.is_some() || !TX_PACKETS.is_empty()
     }
 
     async fn send_queued_packet(&mut self) -> bool {
-        if self.pending_packet.is_none() {
-            self.pending_packet = OUTGOING_PACKETS.try_receive().ok();
+        if self.pending_message.is_none() {
+            self.pending_message = PendingMessage::dequeue();
         }
-        let Some(packet) = &mut self.pending_packet else {
+        let Some(message) = &mut self.pending_message else {
             return false;
         };
-        match self.radio.try_send(packet).await {
+        let mut chunks = message.bytes.chunks(TX_CHUNK_SIZE);
+        let count = chunks.len();
+        let index = message.next_chunk;
+        let frame = Frame {
+            header: Header {
+                frame_type: FrameType::Data,
+                frame_pending: false,
+                ack_request: false,
+                pan_id_compress: false,
+                seq_no_suppress: false,
+                ie_present: false,
+                version: FrameVersion::Ieee802154_2003,
+                seq: self.tx_sequence,
+                destination: Some(Address::Short(PanId(count as u16), ShortAddress(index as u16))),
+                source: Some(MANAGER_ADDRESS),
+                auxiliary_security_header: None,
+            },
+            content: FrameContent::Data,
+            payload: chunks.nth(index).expect("pending message has another chunk"),
+            footer: [0; 2],
+        };
+
+        let mut bytes = [0; Packet::CAPACITY as usize];
+        // The bridge treats the entire MAC payload as ciphertext. The radio supplies the FCS.
+        let length = match frame.try_write(&mut bytes, &mut FrameSerDesContext::no_security(FooterMode::None)) {
+            Ok(length) => length,
+            Err(error) => {
+                warn!("Radio data frame encode failed: {:?}", Debug2Format(&error));
+                self.pending_message = None;
+                return false;
+            }
+        };
+        self.packet.copy_from_slice(&bytes[..length]);
+        match self.radio.try_send(&mut self.packet).await {
             Ok(()) => {
-                self.pending_packet = None;
+                self.tx_sequence = self.tx_sequence.wrapping_add(1);
+                message.next_chunk += 1;
+                if message.next_chunk == count {
+                    self.pending_message = None;
+                }
                 true
             }
             Err(RadioError::ChannelInUse) => false,
@@ -420,7 +493,12 @@ impl ScheduledRadio {
         self.next_chunk = None;
 
         match RxMessage::from_bytes_encrypted(&self.message) {
-            Ok(message) => info!("Radio received {:?}", Debug2Format(&message)),
+            Ok(message) => {
+                info!("Radio received {:?}", Debug2Format(&message));
+                if RX_PACKETS.try_send(message).is_err() {
+                    warn!("Radio receive queue full, dropping message");
+                }
+            }
             Err(error) => warn!("Radio message decode failed: {:?}", Debug2Format(&error)),
         }
         Some(Received::BridgeData)
