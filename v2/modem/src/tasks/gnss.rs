@@ -89,7 +89,7 @@ impl From<&nmea0183::RMC> for FromFix {
 
             year: value.datetime.date.year,
             month: value.datetime.date.month,
-            day: value.datetime.date.month,
+            day: value.datetime.date.day,
 
             hour: value.datetime.time.hours,
             minute: value.datetime.time.minutes,

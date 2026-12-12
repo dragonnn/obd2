@@ -92,7 +92,8 @@ impl ScheduledRadio {
             let search_event = search.update(now);
             match search_event {
                 Some(SearchEvent::MissedAck { slot, last_confirmed }) => warn!(
-                    "Radio sync lost after missing bridge ACK for slot {} (last confirmed slot {}). Entering SYNC_SEARCH for up to {} ms",
+                    "Radio sync lost after {} missed bridge ACKs through slot {} (last confirmed slot {}). Entering SYNC_SEARCH for up to {} ms",
+                    slot.wrapping_sub(last_confirmed),
                     slot,
                     last_confirmed,
                     SEARCH_LENGTH.as_millis()
@@ -160,7 +161,7 @@ impl ScheduledRadio {
 
             let can_send = now < send_until;
             if can_send && now >= retry_send_at && self.outgoing_pending() {
-                let sent = self.send_queued_packet().await;
+                let sent = self.send_queued_packet(&mut traffic_until).await;
                 let finished = Instant::now();
                 if sent {
                     send_until = finished + TRAFFIC_LISTEN;
@@ -245,6 +246,9 @@ impl ScheduledRadio {
                         match RxMessage::from_bytes_encrypted(bytes) {
                             Ok(RxMessage { frame: RxFrame::TxFrameAck(id), .. }) => acks::record(id),
                             Ok(message) => {
+                                if let RxFrame::Modem(types::Modem::GnssFix(fix)) = &message.frame {
+                                    crate::rtc::set_rtc_time_utc(fix);
+                                }
                                 info!("Radio received {:?}", Debug2Format(&message));
                                 if RX_PACKETS.try_send(message).is_err() {
                                     warn!("Radio receive queue full, dropping message");
@@ -268,7 +272,7 @@ impl ScheduledRadio {
         self.pending_message.is_some() || !TX_PACKETS.is_empty()
     }
 
-    async fn send_queued_packet(&mut self) -> bool {
+    async fn send_queued_packet(&mut self, traffic_until: &mut Instant) -> bool {
         if self.pending_message.is_none() {
             self.pending_message = TX_PACKETS
                 .try_receive()
@@ -286,7 +290,7 @@ impl ScheduledRadio {
             return false;
         };
         if done {
-            message.attempt.sent();
+            message.attempt.sent(traffic_until);
             self.pending_message = None;
         }
         true

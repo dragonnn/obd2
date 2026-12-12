@@ -13,6 +13,8 @@ pub const SLEEP_LENGTH: Duration = Duration::from_secs(10);
 pub const SLOT_LENGTH: Duration = Duration::from_secs(1);
 pub const SLOT_PERIOD: Duration =
     Duration::from_ticks(SLEEP_LENGTH.as_ticks() + SLOT_LENGTH.as_ticks());
+/// Consecutive missed slots before either synchronized peer resumes discovery.
+pub const SYNC_MISSED_SLOTS: u32 = 2;
 pub const SYNC_SEARCH_INTERVAL: Duration = Duration::from_secs(120);
 pub const SYNC_GUARD: Duration = Duration::from_millis(50);
 pub const TRAFFIC_LISTEN: Duration = Duration::from_secs(10);

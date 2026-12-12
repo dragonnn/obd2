@@ -15,7 +15,9 @@ use embassy_time::{Duration, Timer};
 use manager::board;
 use panic_probe as _;
 
+mod persist;
 mod prelude;
+mod rtc;
 mod tasks;
 
 pub struct Wdg(WatchdogHandle);
@@ -55,8 +57,10 @@ impl Wdg {
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    let board::Board { pins, spi, can_listen, can_obd2, eink, dashboard_uart, ext_uart: _ext_uart, radio, wdt } =
+    let board::Board { pins, spi, can_listen, can_obd2, eink, dashboard_uart, ext_uart: _ext_uart, radio, rtc, wdt } =
         board::setup();
+    persist::init();
+    rtc::init(rtc);
     let (mut wdg0, mut wdg1) = Wdg::new(wdt).await;
 
     info!("Main loop");

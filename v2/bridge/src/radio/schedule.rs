@@ -1,6 +1,6 @@
 use ::radio::{
-    PeriodicSlots, SLOT_LENGTH, SLOT_PERIOD, SYNC_GUARD, SyncBeacon, SyncSearch, TRAFFIC_LISTEN,
-    Window,
+    PeriodicSlots, SLOT_LENGTH, SLOT_PERIOD, SYNC_GUARD, SYNC_MISSED_SLOTS, SyncBeacon, SyncSearch,
+    TRAFFIC_LISTEN, Window,
 };
 use embassy_time::{Duration, Instant};
 
@@ -62,9 +62,11 @@ impl Schedule {
             period,
             length: (length + SYNC_GUARD).min(period),
         };
-        // Each beacon postpones the search until the end of the next slot.
-        // If that beacon is missed, stay in RX for two full periods immediately.
-        self.sync_search = SyncSearch::new(next_start.saturating_add(length), period, SYNC_GUARD);
+        // Keep listening in normal slots until the last tolerated window closes.
+        let search_at = next_start
+            .saturating_add(period * (SYNC_MISSED_SLOTS - 1))
+            .saturating_add(length);
+        self.sync_search = SyncSearch::new(search_at, period, SYNC_GUARD);
         Some(beacon.slot)
     }
 
@@ -92,7 +94,8 @@ impl Schedule {
     pub(super) fn search_window(&self, now: Instant) -> (Instant, Instant, Option<u32>) {
         let search = self.sync_search.current_or_next(now);
         let missed_slot = if search.start == self.sync_search.first() {
-            self.last_beacon.map(|(slot, _)| slot.wrapping_add(1))
+            self.last_beacon
+                .map(|(slot, _)| slot.wrapping_add(SYNC_MISSED_SLOTS))
         } else {
             None
         };

@@ -7,12 +7,12 @@ use embassy_sync::{
 use embassy_time::{Duration, Instant, with_deadline};
 use types::{MessageId, TxFrame, TxMessage};
 
-use super::acks;
+use super::{TRAFFIC_LISTEN, acks};
 
 pub(super) const MAX_PENDING: usize = 8;
 const MAX_ATTEMPTS: u8 = 5;
-const LOCAL_TIMEOUT: Duration = Duration::from_millis(50);
-const REMOTE_TIMEOUT: Duration = Duration::from_secs(4);
+const LOCAL_TIMEOUT: Duration = Duration::from_millis(500);
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(15);
 // The bridge reassembles messages in a 512-byte buffer before forwarding to the modem.
 type Payload = heapless::Vec<u8, 512>;
 
@@ -31,6 +31,7 @@ pub(super) static TX_PACKETS: Channel<CriticalSectionRawMutex, Attempt, MAX_PEND
 pub(super) struct Attempt {
     id: MessageId,
     retry: bool,
+    timeout: Duration,
     pub(super) bytes: Payload,
     completion: &'static Completion,
 }
@@ -44,14 +45,17 @@ impl Attempt {
         false
     }
 
-    pub(super) fn sent(&self) {
-        let sent_at = Instant::now();
+    pub(super) fn sent(&self, traffic_until: &mut Instant) {
+        // Start both timers at the final fragment. Overlapping attempts can only
+        // extend the receive window, even if a shorter local ACK is due first.
+        let ack_deadline = Instant::now() + self.timeout;
+        *traffic_until = (*traffic_until).max(ack_deadline + TRAFFIC_LISTEN);
         if !self.retry {
             // IDs restart at boot. Only the radio task records ACKs, so none for this
             // transmission can have arrived before we return to its receive loop.
             acks::forget(self.id);
         }
-        self.completion.signal(Some(sent_at));
+        self.completion.signal(Some(ack_deadline));
     }
 }
 
@@ -81,13 +85,13 @@ async fn worker(completion: &'static Completion) {
 
         for attempt in 1..=MAX_ATTEMPTS {
             // Each worker owns one queue slot until the radio signals completion.
-            let packet = Attempt { id, retry: attempt > 1, bytes: payload.clone(), completion };
+            let packet = Attempt { id, retry: attempt > 1, timeout, bytes: payload.clone(), completion };
             assert!(TX_PACKETS.try_send(packet).is_ok());
-            let Some(sent_at) = completion.wait().await else {
+            let Some(ack_deadline) = completion.wait().await else {
                 // A late ACK cancelled the retry while waiting for a radio slot.
                 break;
             };
-            if with_deadline(sent_at + timeout, acks::wait(id)).await.is_ok() {
+            if with_deadline(ack_deadline, acks::wait(id)).await.is_ok() {
                 if attempt > 1 {
                     info!("Radio ACK {:?} after {} attempts", id, attempt);
                 }

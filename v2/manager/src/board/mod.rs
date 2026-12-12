@@ -52,6 +52,7 @@ pub struct Board {
     pub dashboard_uart: DashboardUart,
     pub ext_uart: Uarte<'static>, // UARTE1, TX P0.04 / RX P0.05, J4.2 / J4.3
     pub radio: Peri<'static, peripherals::RADIO>,
+    pub rtc: Peri<'static, peripherals::RTC2>,
     pub wdt: Peri<'static, peripherals::WDT>,
 }
 
@@ -179,6 +180,7 @@ pub fn setup() -> Board {
         },
         ext_uart: Uarte::new(p.UARTE1, p.P0_05, p.P0_04, UartIrqs, uart_config),
         radio: p.RADIO,
+        rtc: p.RTC2,
         wdt: p.WDT,
     };
 

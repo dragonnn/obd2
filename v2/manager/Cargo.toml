@@ -20,6 +20,8 @@ harness = false
 embedded-test = { version = "0.7", features = ["embassy-010"] }
 
 [dependencies]
+chrono = { version = "0.4", default-features = false }
+persistent-buff = "0.2.6"
 protocol = { path = "../crates/protocol" }
 # The pinned upstream revision supports embedded-io 0.7 and Embassy executor 0.10.
 postcard-rpc = { git = "https://github.com/jamesmunns/postcard-rpc.git", rev = "2469ebc614108ac2ab68d923d50c8da4c9f3e91d", default-features = false, features = ["embedded-io-async-0_7-server", "defmt"] }

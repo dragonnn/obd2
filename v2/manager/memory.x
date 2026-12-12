@@ -2,7 +2,8 @@ MEMORY
 {
   /* NOTE 1 K = 1 KiBi = 1024 bytes */
   FLASH : ORIGIN = 0x00000000, LENGTH = 1024K
-  RAM : ORIGIN = 0x20000000, LENGTH = 256K
+  RAM : ORIGIN = 0x20000000, LENGTH = 256K - 256
+  PERSISTENT_BUFF (rw) : ORIGIN = ORIGIN(RAM) + LENGTH(RAM), LENGTH = 256
 
   /* These values correspond to the NRF52840 with Softdevices S140 7.3.0 */
   /*
@@ -10,3 +11,6 @@ MEMORY
      RAM : ORIGIN = 0x20020000, LENGTH = 128K
   */
 }
+
+PROVIDE(_persistent_buff_start = ORIGIN(PERSISTENT_BUFF));
+PROVIDE(_persistent_buff_end = ORIGIN(PERSISTENT_BUFF) + LENGTH(PERSISTENT_BUFF));

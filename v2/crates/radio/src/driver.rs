@@ -4,13 +4,19 @@ use crate::{
 };
 use defmt::{Debug2Format, warn};
 use embassy_nrf::{
-    Peri, bind_interrupts, pac, peripherals,
+    Peri, bind_interrupts,
+    mode::Async,
+    pac, peripherals,
     radio::{
         self, Error,
         ieee802154::{Cca, Packet, Radio, RadioState},
     },
+    rng::Rng,
 };
 use embassy_time::{Instant, Timer};
+
+// Add 2 ms to uniform jitter for waits of 2–5, 2–9 and 2–9 ms per fragment.
+pub(crate) const DATA_RETRY_MASKS: [u8; 3] = [3, 7, 7];
 
 bind_interrupts!(struct Irqs {
     RADIO => radio::InterruptHandler<peripherals::RADIO>;
@@ -23,11 +29,12 @@ pub struct RadioDriver<const N: usize> {
     role: Role,
     sequence: u8,
     clock: Option<Hfxo>,
+    data_rng: Option<Rng<'static, Async>>,
 }
 
 impl RadioDriver<1024> {
     pub fn manager(peripheral: Peri<'static, peripherals::RADIO>) -> Self {
-        Self::new(peripheral, Role::Manager)
+        Self::new(peripheral, Role::Manager, None)
     }
 
     pub async fn send_beacon(&mut self, beacon: SyncBeacon, pending: bool) -> bool {
@@ -46,8 +53,8 @@ impl RadioDriver<1024> {
 }
 
 impl RadioDriver<512> {
-    pub fn bridge(peripheral: Peri<'static, peripherals::RADIO>) -> Self {
-        Self::new(peripheral, Role::Bridge)
+    pub fn bridge(peripheral: Peri<'static, peripherals::RADIO>, rng: Rng<'static, Async>) -> Self {
+        Self::new(peripheral, Role::Bridge, Some(rng))
     }
 
     pub async fn send_reply(&mut self, reply: SyncReply, pending: bool) -> bool {
@@ -80,7 +87,11 @@ impl RadioDriver<512> {
 }
 
 impl<const N: usize> RadioDriver<N> {
-    fn new(peripheral: Peri<'static, peripherals::RADIO>, role: Role) -> Self {
+    fn new(
+        peripheral: Peri<'static, peripherals::RADIO>,
+        role: Role,
+        data_rng: Option<Rng<'static, Async>>,
+    ) -> Self {
         let mut radio = Radio::new(peripheral, Irqs);
         radio.set_channel(crate::CHANNEL);
         radio.set_transmission_power(crate::TX_POWER_DBM);
@@ -90,6 +101,7 @@ impl<const N: usize> RadioDriver<N> {
             role,
             packet: Packet::new(),
             receiver: Receiver::default(),
+            data_rng,
             clock: None,
             // The legacy dashboard treats sequence zero as already received at boot.
             sequence: u8::from(role == Role::Bridge),
@@ -128,7 +140,8 @@ impl<const N: usize> RadioDriver<N> {
         Some(progress.advance(bytes.len()))
     }
 
-    async fn send(&mut self, seq: u8, frame: Outgoing<'_>, retry_busy: bool) -> bool {
+    async fn send(&mut self, seq: u8, frame: Outgoing<'_>, sync_ack: bool) -> bool {
+        let is_data = matches!(frame, Outgoing::Data { .. });
         let mut bytes = [0; Packet::CAPACITY as usize];
         let len = match self.role.encode(&mut bytes, seq, frame) {
             Ok(len) => len,
@@ -139,12 +152,32 @@ impl<const N: usize> RadioDriver<N> {
         };
         self.packet.copy_from_slice(&bytes[..len]);
         let until = Instant::now() + SYNC_GUARD;
+        let mut retries = 0;
+        // Keep retrying the encoded packet here so a busy channel never advances
+        // the MAC sequence or restarts fragments already transmitted.
         loop {
             match self.radio.try_send(&mut self.packet).await {
                 Ok(()) => return true,
                 // The repeater may still be forwarding the beacon being acknowledged.
-                Err(Error::ChannelInUse) if retry_busy && Instant::now() < until => {
+                Err(Error::ChannelInUse) if sync_ack && Instant::now() < until => {
                     Timer::after_millis(2).await
+                }
+                Err(Error::ChannelInUse) if is_data => {
+                    let Some(rng) = self.data_rng.as_mut() else {
+                        // The manager schedules its own retries between receives.
+                        return false;
+                    };
+                    let Some(mask) = DATA_RETRY_MASKS.get(retries) else {
+                        warn!(
+                            "Radio data seq {} still busy after {} retries",
+                            seq, retries
+                        );
+                        return false;
+                    };
+                    let mut random = [0];
+                    rng.fill_bytes(&mut random).await;
+                    retries += 1;
+                    Timer::after_millis(2 + u64::from(random[0] & mask)).await;
                 }
                 Err(Error::ChannelInUse) => return false,
                 Err(error) => {

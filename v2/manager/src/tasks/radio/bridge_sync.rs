@@ -1,4 +1,4 @@
-use ::radio::{SLOT_PERIOD, SearchEvent, SyncSearch};
+use ::radio::{SLOT_PERIOD, SYNC_MISSED_SLOTS, SearchEvent, SyncSearch};
 use embassy_time::{Duration, Instant};
 
 pub(super) const SEARCH_LENGTH: Duration = SyncSearch::length(SLOT_PERIOD, Duration::MIN);
@@ -34,7 +34,7 @@ impl BridgeSync {
         {
             self.expected = None;
             if let Some(last_confirmed) = self.confirmed
-                && last_confirmed != slot
+                && slot.wrapping_sub(last_confirmed) >= SYNC_MISSED_SLOTS
             {
                 *self = Self::new(now);
                 return Some(SearchEvent::MissedAck { slot, last_confirmed });

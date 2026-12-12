@@ -140,6 +140,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chrono"
+version = "0.4.45"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "cipher"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1076,6 +1085,7 @@ dependencies = [
 name = "manager"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "cortex-m",
  "cortex-m-rt",
  "defmt 1.2.0",
@@ -1102,6 +1112,7 @@ dependencies = [
  "mcp251xfd",
  "num-integer",
  "panic-probe",
+ "persistent-buff",
  "postcard-rpc",
  "profont",
  "protocol",
@@ -1232,6 +1243,12 @@ dependencies = [
  "cortex-m",
  "defmt 1.2.0",
 ]
+
+[[package]]
+name = "persistent-buff"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3de9297eda728e798905e06d74c89f4f23575f95947855a573cdbaf9e43a3e38"
 
 [[package]]
 name = "pin-project-lite"

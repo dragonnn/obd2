@@ -1,3 +1,4 @@
+use chrono::Timelike;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration as TimeDuration, Instant, with_timeout};
 use embedded_graphics::{
@@ -104,6 +105,24 @@ impl EinkInitActions for EinkActionContext<'_> {
 
 impl EinkSleepActions for EinkActionContext<'_> {
     async fn on_enter(&mut self) {
+        let label = match crate::rtc::get_rtc_time_local() {
+            Some(time) => heapless::format!(8; "{:02}:{:02}:{:02}", time.hour(), time.minute(), time.second()).unwrap(),
+            None => heapless::String::<8>::try_from("--:--:--").unwrap(),
+        };
+        // Rotate90 maps the bottom inset to native X. Keep the refresh byte-aligned.
+        let panel_x = STATUS_MARGIN.next_multiple_of(8);
+        let width = PROFONT_9_POINT.character_size.width * label.len() as u32;
+        let row_top = self.eink.size().height - panel_x - STATUS_ROW_HEIGHT;
+        let region =
+            Rectangle::new(Point::new(STATUS_MARGIN as i32, row_top as i32), Size::new(width, STATUS_ROW_HEIGHT));
+        self.eink.fill_solid(&region, BACKGROUND_COLOR).unwrap();
+        let font = MonoTextStyle::new(&PROFONT_9_POINT, FOREGROUND_COLOR);
+        let bottom_left = region.top_left + Point::new(0, PROFONT_9_POINT.character_size.height as i32 - 1);
+        Text::with_baseline(label.as_str(), bottom_left, font, Baseline::Bottom)
+            .draw(&mut self.eink.clipped(&region))
+            .unwrap();
+        self.flush_row(panel_x, width).await;
+
         if let Err(error) = self.eink.power_off().await {
             warn!("eink analog shutdown failed: {}", error);
         }
@@ -167,10 +186,17 @@ impl EinkActions for EinkActionContext<'_> {
 impl EinkStatusUpdateActions for EinkActionContext<'_> {
     async fn display_state(&mut self) {
         let Some(&EinkEvent::Refresh(panel_x)) = self.triggering_event() else { unreachable!() };
+        let row_width = self.eink.size().width - 2 * STATUS_MARGIN;
+        self.flush_row(panel_x, row_width).await;
+        info!("eink idle, power-off in {} s without another update", IDLE_TIMEOUT.as_secs());
+    }
+}
+
+impl EinkActionContext<'_> {
+    async fn flush_row(&mut self, panel_x: u32, row_width: u32) {
         let needs_full_refresh = self.needs_full_refresh;
         let needs_wakeup = self.needs_wakeup;
         let eink = &mut self.eink;
-        let row_width = eink.size().width - 2 * STATUS_MARGIN;
         let started = Instant::now();
         let result = with_timeout(REFRESH_TIMEOUT, async {
             if needs_wakeup {
@@ -198,7 +224,6 @@ impl EinkStatusUpdateActions for EinkActionContext<'_> {
             Ok(Err(error)) => warn!("e-ink update at x={} failed: {}", panel_x, error),
             Err(_) => warn!("e-ink update at x={} timed out", panel_x),
         }
-        info!("eink idle, power-off in {} s without another update", IDLE_TIMEOUT.as_secs());
     }
 }
 

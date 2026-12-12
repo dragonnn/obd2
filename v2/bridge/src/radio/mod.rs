@@ -1,6 +1,8 @@
 mod schedule;
 
-use ::radio::{Incoming, RadioDriver, SYNC_GUARD, SYNC_PROBE_INTERVAL, SyncReply};
+use ::radio::{
+    Incoming, RadioDriver, SYNC_GUARD, SYNC_MISSED_SLOTS, SYNC_PROBE_INTERVAL, SyncReply,
+};
 use defmt::{Debug2Format, info, warn};
 use embassy_futures::select::{Either3, select, select3};
 use embassy_nrf::{Peri, bind_interrupts, peripherals, rng};
@@ -141,7 +143,8 @@ impl ScheduledRadio {
             self.logged_search_end = Some(end);
             if let Some(slot) = missed_slot {
                 warn!(
-                    "Radio sync lost after missing manager beacon for slot {}. Entering SYNC_SEARCH for up to {} ms",
+                    "Radio sync lost after {} missed manager beacons through slot {}. Entering SYNC_SEARCH for up to {} ms",
+                    SYNC_MISSED_SLOTS,
                     slot,
                     (end - now).as_millis()
                 );
