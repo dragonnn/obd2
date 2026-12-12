@@ -4,7 +4,6 @@
 
 extern crate alloc;
 
-mod hfxo;
 mod modem_uart;
 mod radio;
 

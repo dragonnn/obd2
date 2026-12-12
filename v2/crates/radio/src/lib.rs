@@ -1,6 +1,6 @@
 #![no_std]
 
-//! Shared radio timing, addresses, and synchronization messages.
+//! Shared IEEE 802.15.4 framing, scheduling and nRF52840 radio driver.
 
 use embassy_time::Duration;
 use ieee802154::mac::{Address, PanId, ShortAddress};
@@ -88,3 +88,21 @@ impl SyncReply {
         }
     }
 }
+
+mod wire;
+pub use wire::encode_battery_frame;
+pub const CHANNEL: u8 = 15;
+pub const TX_POWER_DBM: i8 = 8;
+
+#[cfg(feature = "nrf52840")]
+mod driver;
+#[cfg(feature = "nrf52840")]
+mod hfxo;
+#[cfg(any(feature = "nrf52840", test))]
+mod link;
+#[cfg(feature = "nrf52840")]
+pub use {
+    driver::RadioDriver,
+    hfxo::Hfxo,
+    link::{Incoming, SendProgress},
+};

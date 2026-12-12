@@ -5,8 +5,6 @@
 mod can;
 mod dashboard_uart;
 pub mod eink;
-mod hfxo;
-pub mod ieee802154;
 mod spi;
 
 pub use can::{Can, Error as CanError};
@@ -16,14 +14,12 @@ pub use eink::Eink;
 use embassy_nrf::{
     Peri, bind_interrupts, buffered_uarte,
     gpio::{Input, Level, Output, OutputDrive, Pull},
-    peripherals,
-    radio::ieee802154::Radio,
-    spim,
+    peripherals, spim,
     uarte::{self, Uarte},
 };
 use embassy_time::Timer;
 use embedded_alloc::LlffHeap as Heap;
-pub use hfxo::Hfxo;
+pub use radio::Hfxo;
 pub use spi::{SpiBus, SpiDevice};
 use static_cell::{ConstStaticCell, StaticCell};
 
@@ -55,7 +51,7 @@ pub struct Board {
     pub eink: Eink,      // Waveshare HAT on J6 and the shared SPI bus
     pub dashboard_uart: DashboardUart,
     pub ext_uart: Uarte<'static>, // UARTE1, TX P0.04 / RX P0.05, J4.2 / J4.3
-    pub radio: Radio<'static>,
+    pub radio: Peri<'static, peripherals::RADIO>,
     pub wdt: Peri<'static, peripherals::WDT>,
 }
 
@@ -153,8 +149,6 @@ pub fn setup() -> Board {
     let can_obd2_cs = Output::new(p.P0_07, Level::High, OutputDrive::HighDrive);
     let can_listen_cs = Output::new(p.P0_18, Level::High, OutputDrive::HighDrive);
     let spi = SPI_BUS.init(SpiBus::new(p.SPI3, p.P0_19, p.P0_23, p.P0_21, spi_config));
-    let mut radio = Radio::new(p.RADIO, ieee802154::Ieee802154Irqs);
-    radio.set_channel(15);
 
     let mut board = Board {
         pins,
@@ -184,7 +178,7 @@ pub fn setup() -> Board {
             tx_buffer: DASHBOARD_UART_TX.take(),
         },
         ext_uart: Uarte::new(p.UARTE1, p.P0_05, p.P0_04, UartIrqs, uart_config),
-        radio,
+        radio: p.RADIO,
         wdt: p.WDT,
     };
 

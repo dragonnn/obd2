@@ -39,8 +39,7 @@ impl Schedule {
     }
 
     /// Apply the advertised phase. A repeater can deliver the same slot twice.
-    pub(super) fn synchronize(&mut self, now: Instant, payload: &[u8]) -> Option<u32> {
-        let beacon = SyncBeacon::decode(payload)?;
+    pub(super) fn synchronize(&mut self, now: Instant, beacon: SyncBeacon) -> Option<u32> {
         if let Some((previous, received_at)) = self.last_beacon
             && previous == beacon.slot
             && now - received_at < SYNC_GUARD

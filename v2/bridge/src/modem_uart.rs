@@ -11,7 +11,7 @@ use embassy_nrf::{
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Timer};
 
-use crate::hfxo::Hfxo;
+use ::radio::Hfxo;
 
 bind_interrupts!(struct UartIrqs {
     UARTE0 => uarte::InterruptHandler<peripherals::UARTE0>;

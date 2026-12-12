@@ -1010,7 +1010,6 @@ dependencies = [
  "byte",
  "ccm",
  "cipher",
- "defmt 0.3.101",
  "hash32 0.2.1",
  "hash32-derive",
 ]
@@ -1077,7 +1076,6 @@ dependencies = [
 name = "manager"
 version = "0.1.0"
 dependencies = [
- "byte",
  "cortex-m",
  "cortex-m-rt",
  "defmt 1.2.0",
@@ -1101,7 +1099,6 @@ dependencies = [
  "epdsi",
  "heapless 0.9.4",
  "hsmc",
- "ieee802154",
  "mcp251xfd",
  "num-integer",
  "panic-probe",
@@ -1438,7 +1435,12 @@ dependencies = [
 name = "radio"
 version = "0.1.0"
 dependencies = [
+ "byte",
+ "defmt 1.2.0",
+ "embassy-nrf",
+ "embassy-sync 0.8.0",
  "embassy-time",
+ "heapless 0.9.4",
  "ieee802154",
  "postcard 1.2.0",
  "serde",
