@@ -1,4 +1,6 @@
+mod acks;
 mod bridge_sync;
+mod delivery;
 
 use ::radio::{
     Incoming, RadioDriver, SLOT_LENGTH, SLOT_PERIOD, SYNC_GUARD, SYNC_PROBE_INTERVAL, SearchEvent, SendProgress,
@@ -7,54 +9,29 @@ use ::radio::{
 pub use bridge_sync::RadioState;
 use bridge_sync::{BridgeSync, SEARCH_LENGTH};
 use defmt::{Debug2Format, debug, info, warn};
+use delivery::{Attempt, TX_PACKETS};
+pub use delivery::{RadioSender, sender};
 use embassy_futures::select::{Either3, select3};
 use embassy_nrf::{Peri, peripherals};
-use embassy_sync::{
-    blocking_mutex::raw::CriticalSectionRawMutex,
-    channel::{Channel, Sender},
-};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
-use types::{RxMessage, TxFrame, TxMessage};
+use types::{RxFrame, RxMessage};
 
 use crate::prelude::{EinkEvent, EinkSender, eink_event_sender};
 
 const SEND_RETRY_DELAY: Duration = Duration::from_millis(2);
-// The bridge reassembles messages in a 512-byte buffer before forwarding them to the modem.
-const TX_MESSAGE_CAPACITY: usize = 512;
 
-const QN: usize = 8;
-pub type RadioSender = Sender<'static, CriticalSectionRawMutex, TxFrame, QN>;
-
-pub fn sender() -> RadioSender {
-    TX_PACKETS.sender()
+#[embassy_executor::task]
+pub async fn run_delivery() {
+    delivery::run().await;
 }
 
-/// Application messages for the bridge, sent after it acknowledges the pending beacon.
-static TX_PACKETS: Channel<CriticalSectionRawMutex, TxFrame, QN> = Channel::new();
 /// Application messages decoded from the bridge.
 pub(crate) static RX_PACKETS: Channel<CriticalSectionRawMutex, RxMessage, 8> = Channel::new();
 
 struct PendingMessage {
-    bytes: heapless::Vec<u8, TX_MESSAGE_CAPACITY>,
+    attempt: Attempt,
     progress: SendProgress,
-}
-
-impl PendingMessage {
-    fn dequeue() -> Option<Self> {
-        let message = TxMessage::new(TX_PACKETS.try_receive().ok()?);
-        let bytes = match message.to_vec_encrypted() {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                warn!("Radio message encode failed: {:?}", Debug2Format(&error));
-                return None;
-            }
-        };
-        let Ok(buffer) = heapless::Vec::from_slice(&bytes) else {
-            warn!("Radio message exceeds bridge capacity ({} bytes)", bytes.len());
-            return None;
-        };
-        Some(Self { bytes: buffer, progress: SendProgress::default() })
-    }
 }
 
 struct ConfirmedSlot {
@@ -266,6 +243,7 @@ impl ScheduledRadio {
                     }
                     Some(Incoming::Message(bytes)) => {
                         match RxMessage::from_bytes_encrypted(bytes) {
+                            Ok(RxMessage { frame: RxFrame::TxFrameAck(id), .. }) => acks::record(id),
                             Ok(message) => {
                                 info!("Radio received {:?}", Debug2Format(&message));
                                 if RX_PACKETS.try_send(message).is_err() {
@@ -292,15 +270,23 @@ impl ScheduledRadio {
 
     async fn send_queued_packet(&mut self) -> bool {
         if self.pending_message.is_none() {
-            self.pending_message = PendingMessage::dequeue();
+            self.pending_message = TX_PACKETS
+                .try_receive()
+                .ok()
+                .map(|attempt| PendingMessage { attempt, progress: SendProgress::default() });
         }
         let Some(message) = &mut self.pending_message else {
             return false;
         };
-        let Some(done) = self.radio.send_fragment(&message.bytes, &mut message.progress).await else {
+        if message.attempt.cancel_if_acked() {
+            self.pending_message = None;
+            return false;
+        }
+        let Some(done) = self.radio.send_fragment(&message.attempt.bytes, &mut message.progress).await else {
             return false;
         };
         if done {
+            message.attempt.sent();
             self.pending_message = None;
         }
         true

@@ -69,6 +69,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(tasks::dashboard::state::run(pins.dashboard_power, rpc_sender).unwrap());
     spawner.spawn(tasks::can::obd2::run(can_obd2).unwrap());
     spawner.spawn(tasks::can::listen::run(can_listen).unwrap());
+    spawner.spawn(tasks::radio::run_delivery().unwrap());
     spawner.spawn(tasks::radio::run(radio).unwrap());
 
     loop {
