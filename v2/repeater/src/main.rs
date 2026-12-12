@@ -2,6 +2,7 @@
 #![no_main]
 
 mod battery;
+mod relay;
 mod source;
 
 use ::radio::{CHANNEL, TX_POWER_DBM, encode_battery_frame};
@@ -40,7 +41,7 @@ bind_interrupts!(struct Irqs {
     CLOCK_POWER => vbus_detect::InterruptHandler;
 });
 
-const QUIET_PERIOD: Duration = Duration::from_millis(5);
+const QUIET_PERIOD: Duration = Duration::from_millis(30);
 const MAX_BUSY_RETRIES: u8 = 2;
 const QUEUE_CAPACITY: usize = 32;
 const USB_PACKET_SIZE: u16 = 64;
@@ -145,17 +146,16 @@ async fn receive_until(
     let mut rx = core::pin::pin!(radio.receive(packet));
     match with_deadline(deadline, rx.as_mut()).await {
         Ok(result) => Some(result),
-        Err(_) if started.read() != 0 => with_timeout(QUIET_PERIOD, rx).await.ok(),
+        Err(_) if started.read() != 0 => with_timeout(Duration::from_millis(5), rx).await.ok(),
         Err(_) => None,
     }
 }
 
 async fn repeat_frames(mut radio: Radio<'_>, battery: &SharedBattery<'_>) -> ! {
-    let mut queue = Deque::<Packet, QUEUE_CAPACITY>::new();
+    let mut queue = Deque::<relay::Queued<Packet>, QUEUE_CAPACITY>::new();
     let mut packet = Packet::new();
     let mut idle_deadline = Instant::now() + BATTERY_PERIOD;
     let mut battery_sequence = 0u8;
-    let mut busy_retries = 0;
     loop {
         // Listen again after every frame (including bad CRCs) and every TX attempt.
         // Battery reports only run when the forwarding queue is empty.
@@ -177,11 +177,13 @@ async fn repeat_frames(mut radio: Radio<'_>, battery: &SharedBattery<'_>) -> ! {
                     &*packet
                 );
                 RX_ACTIVITY.signal(source);
-                if queue
-                    .push_back(core::mem::replace(&mut packet, Packet::new()))
-                    .is_err()
-                {
-                    log::warn!("Relay queue full, dropped newest frame");
+                let received = core::mem::replace(&mut packet, Packet::new());
+                match relay::enqueue(&mut queue, received) {
+                    Ok(Some(slot)) => {
+                        log::info!("Forwarding bridge ACK instead of beacon for slot {slot}")
+                    }
+                    Ok(None) => {}
+                    Err(()) => log::warn!("Relay queue full, dropped newest frame"),
                 }
             }
             None => {
@@ -193,16 +195,15 @@ async fn repeat_frames(mut radio: Radio<'_>, battery: &SharedBattery<'_>) -> ! {
                 };
                 // try_send performs hardware CCA. Keep the oldest packet queued
                 // while listening for another quiet interval on a busy channel.
-                match radio.try_send(next).await {
-                    Err(Error::ChannelInUse) if busy_retries < MAX_BUSY_RETRIES => {
-                        busy_retries += 1;
+                match radio.try_send(&mut next.packet).await {
+                    Err(Error::ChannelInUse) if next.busy_retries < MAX_BUSY_RETRIES => {
+                        next.busy_retries += 1;
                         continue;
                     }
                     Ok(()) => log::info!("TX ch {CHANNEL} repeated"),
                     Err(error) => log::warn!("TX ch {CHANNEL} failed ({error:?})"),
                 }
                 queue.pop_front();
-                busy_retries = 0;
             }
         }
     }
