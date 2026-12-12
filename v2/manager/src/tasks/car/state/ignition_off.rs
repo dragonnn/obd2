@@ -1,5 +1,5 @@
 use embassy_time::{Duration, Instant};
-use types::Pid;
+use types::{Pid, State, TxFrame};
 
 use super::{
     CarEvent,
@@ -43,6 +43,7 @@ impl super::CarIgnitionOffActions for super::CarIgnitionOffActionContext<'_> {
         info!("ignition off enter");
         self.dashboard_event_sender.send(DashboardEvent::PowerOff).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOff)).await.ok();
+        self.radio_event_sender.try_send(TxFrame::State(State::IgnitionOff)).ok();
         self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::IgnitionOff)).await.ok();
     }
 

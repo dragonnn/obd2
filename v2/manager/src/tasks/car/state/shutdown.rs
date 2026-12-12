@@ -1,5 +1,6 @@
 use defmt::Format;
 use embassy_time::{Duration, Instant, Timer};
+use types::{State, TxFrame};
 
 use super::{CarEvent, CarShutdownActionContext, CarShutdownActions};
 use crate::prelude::{EinkCarState, EinkEvent, Obd2Event, Obd2PidSets};
@@ -40,7 +41,8 @@ impl CarShutdownActions for CarShutdownActionContext<'_> {
             unreachable!("Shutdown requires a shutdown request");
         };
 
-        self.local.deadline = Instant::now() + request.duration;
+        let duration = request.duration;
+        self.local.deadline = Instant::now() + duration;
         info!(
             "entering Shutdown for {} min after a {} s timeout ({=str})",
             request.duration.as_secs() / 60,
@@ -48,6 +50,7 @@ impl CarShutdownActions for CarShutdownActionContext<'_> {
             request.reason
         );
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::None)).await.ok();
+        self.radio_event_sender.try_send(TxFrame::State(State::Shutdown(duration.into()))).ok();
         self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::Shutdown)).await.ok();
     }
 }

@@ -1,6 +1,6 @@
 use defmt::Format;
 use embassy_time::Instant;
-use types::Pid;
+use types::{Pid, State, TxFrame};
 
 use super::{
     CarChargingActionContext, CarChargingActions, CarCheckChargingActionContext, CarCheckChargingActions, CarEvent,
@@ -41,6 +41,7 @@ impl CarCheckChargingActions for CarCheckChargingActionContext<'_> {
         self.local.charging_detected = false;
         info!("checking charging (car_is_open={})", self.local.car_is_open);
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::Charging)).await.ok();
+        self.radio_event_sender.try_send(TxFrame::State(State::CheckCharging)).ok();
         self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::CheckCharging)).await.ok();
     }
 
@@ -78,6 +79,7 @@ impl CarChargingActions for CarChargingActionContext<'_> {
         self.local.charger_seen = false;
         self.local.missed_charger_polls = 0;
         info!("charging enter");
+        self.radio_event_sender.try_send(TxFrame::State(State::Charging)).ok();
         self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::Charging)).await.ok();
     }
 

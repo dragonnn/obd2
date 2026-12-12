@@ -3,4 +3,5 @@ pub use crate::tasks::{
     car::state::{CarEvent, CarSender, sender as car_event_sender},
     dashboard::state::{DashboardEvent, DashboardSender, sender as dashboard_event_sender},
     eink::state::{EinkCarState, EinkEvent, EinkSender, sender as eink_event_sender},
+    radio::{RadioSender, sender as radio_event_sender},
 };

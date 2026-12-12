@@ -1,7 +1,7 @@
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::Instant;
 use hsmc::statechart;
-use types::Pid;
+use types::{Pid, State, TxFrame};
 
 use crate::prelude::*;
 
@@ -27,6 +27,7 @@ pub struct CarContext {
     dashboard_event_sender: DashboardSender,
     eink_event_sender: EinkSender,
     obd2_event_sender: Obd2Sender,
+    radio_event_sender: RadioSender,
     last_ignition_on: Option<Instant>,
 }
 
@@ -92,6 +93,7 @@ impl CarIgnitionOnActions for CarActionContext<'_> {
         info!("ignition on enter");
         self.dashboard_event_sender.send(DashboardEvent::PowerOn).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn)).await.ok();
+        self.radio_event_sender.try_send(TxFrame::State(State::IgnitionOn)).ok();
         self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::IgnitionOn)).await.ok();
     }
 
@@ -115,6 +117,7 @@ pub async fn run() {
         dashboard_event_sender: dashboard_event_sender(),
         eink_event_sender: eink_event_sender(),
         obd2_event_sender: obd2_event_sender(),
+        radio_event_sender: radio_event_sender(),
         last_ignition_on: None,
     };
     let mut machine = Car::new(ctx, &EVENT_CHAN);

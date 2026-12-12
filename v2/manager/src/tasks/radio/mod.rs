@@ -9,9 +9,12 @@ use bridge_sync::{BridgeSync, SEARCH_LENGTH};
 use defmt::{Debug2Format, debug, info, warn};
 use embassy_futures::select::{Either3, select3};
 use embassy_nrf::{Peri, peripherals};
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_sync::{
+    blocking_mutex::raw::CriticalSectionRawMutex,
+    channel::{Channel, Sender},
+};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
-use types::{RxMessage, TxMessage};
+use types::{RxMessage, TxFrame, TxMessage};
 
 use crate::prelude::{EinkEvent, EinkSender, eink_event_sender};
 
@@ -19,8 +22,15 @@ const SEND_RETRY_DELAY: Duration = Duration::from_millis(2);
 // The bridge reassembles messages in a 512-byte buffer before forwarding them to the modem.
 const TX_MESSAGE_CAPACITY: usize = 512;
 
+const QN: usize = 8;
+pub type RadioSender = Sender<'static, CriticalSectionRawMutex, TxFrame, QN>;
+
+pub fn sender() -> RadioSender {
+    TX_PACKETS.sender()
+}
+
 /// Application messages for the bridge, sent after it acknowledges the pending beacon.
-pub(crate) static TX_PACKETS: Channel<CriticalSectionRawMutex, TxMessage, 8> = Channel::new();
+static TX_PACKETS: Channel<CriticalSectionRawMutex, TxFrame, QN> = Channel::new();
 /// Application messages decoded from the bridge.
 pub(crate) static RX_PACKETS: Channel<CriticalSectionRawMutex, RxMessage, 8> = Channel::new();
 
@@ -31,7 +41,7 @@ struct PendingMessage {
 
 impl PendingMessage {
     fn dequeue() -> Option<Self> {
-        let message = TX_PACKETS.try_receive().ok()?;
+        let message = TxMessage::new(TX_PACKETS.try_receive().ok()?);
         let bytes = match message.to_vec_encrypted() {
             Ok(bytes) => bytes,
             Err(error) => {
