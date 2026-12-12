@@ -3,7 +3,7 @@ mod schedule;
 use ::radio::{Incoming, RadioDriver, SYNC_GUARD, SYNC_PROBE_INTERVAL, SyncReply};
 use defmt::{Debug2Format, info, warn};
 use embassy_futures::select::{Either3, select, select3};
-use embassy_nrf::{Peri, peripherals};
+use embassy_nrf::{Peri, bind_interrupts, peripherals, rng};
 use embassy_time::{Duration, Instant, Timer};
 use types::{State, TxFrame, TxMessage};
 
@@ -14,10 +14,17 @@ use schedule::{Listen, Schedule};
 const PROBE_PERIOD: Duration =
     Duration::from_millis(SYNC_PROBE_INTERVAL.as_millis() + SYNC_GUARD.as_millis() / 4);
 
+bind_interrupts!(struct Irqs {
+    RNG => rng::InterruptHandler<peripherals::RNG>;
+});
+
 #[embassy_executor::task]
-pub(super) async fn run(peripheral: Peri<'static, peripherals::RADIO>) {
+pub(super) async fn run(
+    peripheral: Peri<'static, peripherals::RADIO>,
+    random: Peri<'static, peripherals::RNG>,
+) {
     ScheduledRadio {
-        radio: RadioDriver::bridge(peripheral),
+        radio: RadioDriver::bridge(peripheral, rng::Rng::new(random, Irqs)),
         schedule: Schedule::new(Instant::now()),
         logged_search_end: None,
     }

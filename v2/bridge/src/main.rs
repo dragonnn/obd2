@@ -85,7 +85,7 @@ async fn main(spawner: Spawner) {
     };
 
     spawner.spawn(unwrap!(modem_uart::run(modem_uart)));
-    spawner.spawn(unwrap!(radio::run(p.RADIO)));
+    spawner.spawn(unwrap!(radio::run(p.RADIO, p.RNG)));
 
     loop {
         wdg0.pet().await;
