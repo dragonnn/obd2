@@ -1,13 +1,11 @@
 use byte::TryRead;
-use ieee802154::mac::{Address, FrameType, Header, PanId, ShortAddress};
-
-// Match the source addresses used by ../manager and ../bridge.
-const MANAGER_ADDRESS: Address = Address::Short(PanId(0x2222), ShortAddress(0x2222));
-const MODEM_BRIDGE_ADDRESS: Address = Address::Short(PanId(0x2223), ShortAddress(0x2223));
+use ieee802154::mac::{FrameType, Header};
+use radio::{MANAGER_ADDRESS, MODEM_BRIDGE_ADDRESS};
 
 #[derive(Debug)]
 pub enum Source {
     Manager,
+    Dashboard,
     ModemBridge,
     Unknown,
 }
@@ -19,8 +17,9 @@ impl Source {
         };
 
         match (header.frame_type, header.source) {
-            // The legacy dashboard uses the same address for Data frames.
             (FrameType::Beacon, Some(MANAGER_ADDRESS)) => Self::Manager,
+            // Manager and legacy dashboard intentionally use identical data frames.
+            (FrameType::Data, Some(MANAGER_ADDRESS)) => Self::Dashboard,
             (_, Some(MODEM_BRIDGE_ADDRESS)) => Self::ModemBridge,
             _ => Self::Unknown,
         }

@@ -4,17 +4,18 @@
 mod battery;
 mod source;
 
-use battery::{BatteryMonitor, encode_battery_frame};
+use ::radio::{CHANNEL, TX_POWER_DBM, encode_battery_frame};
+use battery::BatteryMonitor;
 use embassy_executor::Spawner;
 use embassy_futures::join::join5;
 use embassy_nrf::{
     bind_interrupts,
     config::{Debug, HfclkSource, LfclkSource},
     gpio::{Level, Output, OutputDrive},
-    peripherals,
+    pac, peripherals,
     radio::{
         self, Error,
-        ieee802154::{Packet, Radio},
+        ieee802154::{Cca, Packet, Radio},
     },
     saadc::{self, Saadc},
     usb::{
@@ -28,6 +29,7 @@ use embassy_usb::{
     Builder, Config,
     class::cdc_acm::{CdcAcmClass, State},
 };
+use heapless::Deque;
 use panic_halt as _;
 use source::Source;
 
@@ -38,9 +40,9 @@ bind_interrupts!(struct Irqs {
     CLOCK_POWER => vbus_detect::InterruptHandler;
 });
 
-// Match the channel in ../manager/src/board/mod.rs.
-const CHANNEL: u8 = 15;
-const TX_RETRY_WINDOW: Duration = Duration::from_millis(10);
+const QUIET_PERIOD: Duration = Duration::from_millis(5);
+const MAX_BUSY_RETRIES: u8 = 2;
+const QUEUE_CAPACITY: usize = 32;
 const USB_PACKET_SIZE: u16 = 64;
 const LED_PULSE: Duration = Duration::from_millis(100);
 const BATTERY_PERIOD: Duration = Duration::from_secs(10);
@@ -79,6 +81,8 @@ async fn main(_spawner: Spawner) {
 
     let mut radio = Radio::new(peripherals.RADIO, Irqs);
     radio.set_channel(CHANNEL);
+    radio.set_cca(Cca::CarrierSense);
+    radio.set_transmission_power(TX_POWER_DBM);
 
     // The XIAO Plus has a common-anode RGB LED. High turns each color off.
     let green = Output::new(peripherals.P0_30, Level::High, OutputDrive::Standard);
@@ -106,7 +110,10 @@ async fn main(_spawner: Spawner) {
     let mut usb_device = builder.build();
     let logger = embassy_usb_logger::with_class!(8192, log::LevelFilter::Info, cdc);
 
-    log::info!("IEEE 802.15.4 repeater listening on channel {CHANNEL}");
+    log::info!(
+        "IEEE 802.15.4 repeater listening on channel {CHANNEL}, carrier sense, {} ms quiet period",
+        QUIET_PERIOD.as_millis()
+    );
     join5(
         repeat_frames(radio, &battery),
         usb_device.run(),
@@ -126,42 +133,77 @@ async fn log_battery_voltage(battery: &SharedBattery<'_>) -> ! {
     }
 }
 
+// Keep the same receive future alive if the deadline falls inside a frame.
+// FRAMESTART latches when the radio has received the 802.15.4 length field.
+async fn receive_until(
+    radio: &mut Radio<'_>,
+    packet: &mut Packet,
+    deadline: Instant,
+) -> Option<Result<(), Error>> {
+    let started = pac::RADIO.events_framestart();
+    started.write_value(0);
+    let mut rx = core::pin::pin!(radio.receive(packet));
+    match with_deadline(deadline, rx.as_mut()).await {
+        Ok(result) => Some(result),
+        Err(_) if started.read() != 0 => with_timeout(QUIET_PERIOD, rx).await.ok(),
+        Err(_) => None,
+    }
+}
+
 async fn repeat_frames(mut radio: Radio<'_>, battery: &SharedBattery<'_>) -> ! {
+    let mut queue = Deque::<Packet, QUEUE_CAPACITY>::new();
     let mut packet = Packet::new();
     let mut idle_deadline = Instant::now() + BATTERY_PERIOD;
     let mut battery_sequence = 0u8;
+    let mut busy_retries = 0;
     loop {
-        match with_deadline(idle_deadline, radio.receive(&mut packet)).await {
-            Ok(Ok(())) => idle_deadline = Instant::now() + BATTERY_PERIOD,
-            Ok(Err(_)) => continue,
-            Err(_) => {
-                send_battery_frame(&mut radio, battery, battery_sequence).await;
-                battery_sequence = battery_sequence.wrapping_add(1);
-                idle_deadline = Instant::now() + BATTERY_PERIOD;
-                continue;
-            }
-        }
-
-        let source = Source::from_mac_header(&packet);
-        log::info!(
-            "RX ch {CHANNEL} {source:?} len={} {:02x?}",
-            packet.len(),
-            &*packet,
-        );
-        RX_ACTIVITY.signal(source);
-
-        // The driver validates and regenerates the FCS. Reuse its RX packet for TX.
-        let start = Instant::now();
-        let result = loop {
-            match radio.try_send(&mut packet).await {
-                Err(Error::ChannelInUse) if start.elapsed() < TX_RETRY_WINDOW => continue,
-                result => break result,
-            }
+        // Listen again after every frame (including bad CRCs) and every TX attempt.
+        // Battery reports only run when the forwarding queue is empty.
+        let deadline = if queue.is_empty() {
+            idle_deadline
+        } else {
+            Instant::now() + QUIET_PERIOD
         };
-
-        match result {
-            Ok(()) => log::info!("TX ch {CHANNEL} repeated"),
-            Err(error) => log::warn!("TX ch {CHANNEL} failed ({error:?})"),
+        match receive_until(&mut radio, &mut packet, deadline).await {
+            Some(result) => {
+                idle_deadline = Instant::now() + BATTERY_PERIOD;
+                if result.is_err() {
+                    continue;
+                }
+                let source = Source::from_mac_header(&packet);
+                log::info!(
+                    "RX ch {CHANNEL} {source:?} len={} {:02x?}",
+                    packet.len(),
+                    &*packet
+                );
+                RX_ACTIVITY.signal(source);
+                if queue
+                    .push_back(core::mem::replace(&mut packet, Packet::new()))
+                    .is_err()
+                {
+                    log::warn!("Relay queue full, dropped newest frame");
+                }
+            }
+            None => {
+                let Some(next) = queue.front_mut() else {
+                    send_battery_frame(&mut radio, battery, battery_sequence).await;
+                    battery_sequence = battery_sequence.wrapping_add(1);
+                    idle_deadline = Instant::now() + BATTERY_PERIOD;
+                    continue;
+                };
+                // try_send performs hardware CCA. Keep the oldest packet queued
+                // while listening for another quiet interval on a busy channel.
+                match radio.try_send(next).await {
+                    Err(Error::ChannelInUse) if busy_retries < MAX_BUSY_RETRIES => {
+                        busy_retries += 1;
+                        continue;
+                    }
+                    Ok(()) => log::info!("TX ch {CHANNEL} repeated"),
+                    Err(error) => log::warn!("TX ch {CHANNEL} failed ({error:?})"),
+                }
+                queue.pop_front();
+                busy_retries = 0;
+            }
         }
     }
 }
@@ -187,7 +229,7 @@ async fn flash_activity(
     let mut source = RX_ACTIVITY.wait().await;
     loop {
         let led = match source {
-            Source::Manager => &mut manager,
+            Source::Manager | Source::Dashboard => &mut manager,
             Source::ModemBridge => &mut bridge,
             Source::Unknown => &mut unknown,
         };

@@ -2,4 +2,5 @@
 target = "thumbv7em-none-eabihf"
 
 [target.thumbv7em-none-eabihf]
+linker = "./.cargo/link-uf2.py"
 rustflags = ["-C", "link-arg=-Tlink.x"]
