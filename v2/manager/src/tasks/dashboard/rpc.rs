@@ -81,7 +81,7 @@ fn echo(_context: &mut RpcContext, _header: VarHeader, payload: EchoPayload) -> 
 }
 
 async fn dashboard_obd2_pid(context: &mut RpcContext, _header: VarHeader, pid: Pid, _tx: &RpcSender) {
-    info!("Dashboard OBD2 PID: {:?}", pid);
+    //info!("Dashboard OBD2 PID: {:?}", pid);
     if let Err(err) = context.car_event_sender.send(CarEvent::Obd2Pid(pid)).await {
         error!("error sending dashboard pid to car start: {}", defmt::Debug2Format(&err));
     }
