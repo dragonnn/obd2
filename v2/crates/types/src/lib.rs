@@ -1,7 +1,4 @@
 #![cfg_attr(not(feature = "std"), no_std)]
-// The defmt `Format` derives hit `String: Format` bounds that only nightly
-// accepts; std consumers build without defmt and stay on stable toolchains.
-#![cfg_attr(feature = "defmt", feature(trivial_bounds))]
 
 extern crate alloc;
 
@@ -32,15 +29,10 @@ mod serializer;
 static CRC: Crc<u32> = Crc::<u32>::new(&CRC_32_ISCSI);
 static SHARED_KEY: &[u8; 32] = include_bytes!("../shared_key.bin");
 
-#[derive(Default, Debug, PartialEq, Clone, Deserialize, Serialize)]
+#[derive(Default, Debug, Format, PartialEq, Clone, Deserialize, Serialize)]
 pub struct Obd2Frame {
     pub pid: u16,
     pub data: alloc::vec::Vec<u8>,
-}
-
-#[cfg(feature = "defmt")]
-impl defmt::Format for Obd2Frame {
-    fn format(&self, f: defmt::Formatter) {}
 }
 
 #[derive(Default, Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Schema)]

@@ -13,7 +13,10 @@ use delivery::{Attempt, TX_PACKETS};
 pub use delivery::{RadioSender, sender};
 use embassy_futures::select::{Either3, select3};
 use embassy_nrf::{Peri, peripherals};
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_sync::{
+    blocking_mutex::raw::CriticalSectionRawMutex,
+    pubsub::{DynSubscriber, PubSubChannel},
+};
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use types::{RxFrame, RxMessage};
 
@@ -26,8 +29,15 @@ pub async fn run_delivery() {
     delivery::run().await;
 }
 
-/// Application messages decoded from the bridge.
-pub(crate) static RX_PACKETS: Channel<CriticalSectionRawMutex, RxMessage, 8> = Channel::new();
+/// Broadcast non-ACK frames to active subscribers. Slow readers can lag by eight frames.
+static RX_PACKETS: PubSubChannel<CriticalSectionRawMutex, RxFrame, 8, 8, 1> = PubSubChannel::new();
+
+pub type RadioReceiver = DynSubscriber<'static, RxFrame>;
+
+/// Subscribe once per task and keep the receiver across loop iterations.
+pub fn receiver() -> RadioReceiver {
+    RX_PACKETS.dyn_subscriber().expect("radio subscriber limit reached")
+}
 
 struct PendingMessage {
     attempt: Attempt,
@@ -243,17 +253,9 @@ impl ScheduledRadio {
                         traffic_until = traffic_until.max(Instant::now() + TRAFFIC_LISTEN);
                     }
                     Some(Incoming::Message(bytes)) => {
-                        match RxMessage::from_bytes_encrypted(bytes) {
-                            Ok(RxMessage { frame: RxFrame::TxFrameAck(id), .. }) => acks::record(id),
-                            Ok(message) => {
-                                if let RxFrame::Modem(types::Modem::GnssFix(fix)) = &message.frame {
-                                    crate::rtc::set_rtc_time_utc(fix);
-                                }
-                                info!("Radio received {:?}", Debug2Format(&message));
-                                if RX_PACKETS.try_send(message).is_err() {
-                                    warn!("Radio receive queue full, dropping message");
-                                }
-                            }
+                        match RxMessage::from_bytes_encrypted(bytes).map(|message| message.frame) {
+                            Ok(RxFrame::TxFrameAck(id)) => acks::record(id),
+                            Ok(frame) => RX_PACKETS.immediate_publisher().publish_immediate(frame),
                             Err(error) => warn!("Radio message decode failed: {:?}", Debug2Format(&error)),
                         }
 

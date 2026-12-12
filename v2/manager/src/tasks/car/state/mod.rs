@@ -1,7 +1,7 @@
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::Instant;
 use hsmc::statechart;
-use types::{Pid, State, TxFrame};
+use types::{GnssFix, Modem, Pid, State, TxFrame};
 
 use crate::prelude::*;
 
@@ -14,6 +14,7 @@ use shutdown::ShutdownEvent;
 
 #[derive(Debug, Clone, Format)]
 pub enum CarEvent {
+    Radio(RadioEvent),
     IgnitionOn,
     IgnitionOff,
     Obd2Pid(Pid),
@@ -28,6 +29,7 @@ pub struct CarContext {
     eink_event_sender: EinkSender,
     obd2_event_sender: Obd2Sender,
     radio_event_sender: RadioSender,
+    radio_event_receiver: RadioReceiver,
     last_ignition_on: Option<Instant>,
 }
 
@@ -36,6 +38,8 @@ statechart! {
         context: CarContext;
         events: CarEvent;
         default(AwaitIgnition);
+        during: receive_radio_event(radio_event_receiver);
+        on(Radio(RadioEvent::Modem(Modem::GnssFix(fix: GnssFix)))) => update_rtc_time;
 
         state AwaitIgnition {
             on(IgnitionOff) => IgnitionOff;
@@ -88,6 +92,18 @@ statechart! {
     }
 }
 
+async fn receive_radio_event(rx: &mut RadioReceiver) -> CarEvent {
+    let frame = rx.next_message_pure().await;
+    info!("Car state radio RX {:?}", frame);
+    CarEvent::Radio(frame)
+}
+
+impl CarActions for CarActionContext<'_> {
+    async fn update_rtc_time(&mut self, fix: GnssFix) {
+        crate::rtc::set_rtc_time_utc(&fix);
+    }
+}
+
 impl CarIgnitionOnActions for CarActionContext<'_> {
     async fn on_enter(&mut self) {
         info!("ignition on enter");
@@ -118,6 +134,7 @@ pub async fn run() {
         eink_event_sender: eink_event_sender(),
         obd2_event_sender: obd2_event_sender(),
         radio_event_sender: radio_event_sender(),
+        radio_event_receiver: radio_event_receiver(),
         last_ignition_on: None,
     };
     let mut machine = Car::new(ctx, &EVENT_CHAN);
