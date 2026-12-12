@@ -1,6 +1,11 @@
 //! Postcard-RPC server on the dedicated Dashboard UART (COBS framing, 115200 8N1).
 
 use embassy_executor::Spawner;
+use embassy_futures::{
+    join::join,
+    select::{Either, select},
+};
+use embassy_sync::pubsub::WaitResult;
 use embassy_sync_0_7::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::Timer;
 // define_dispatch only uses the spawn function for spawned handlers.
@@ -8,7 +13,7 @@ use embassy_time::Timer;
 use postcard_rpc::server::impls::embedded_io_async_v0_7::dispatch_impl::spawn_fn;
 use postcard_rpc::{
     define_dispatch,
-    header::VarHeader,
+    header::{VarHeader, VarSeq},
     server::{
         Dispatch, Sender, Server, ServerError, WireRxErrorKind,
         impls::embedded_io_async_v0_7::{
@@ -17,7 +22,9 @@ use postcard_rpc::{
         },
     },
 };
-use protocol::{ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, Obd2PidTopic, ShutdownAckEndpoint};
+use protocol::{
+    ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, Obd2PidTopic, RadioEventTopic, ShutdownAckEndpoint,
+};
 use static_cell::ConstStaticCell;
 use types::Pid;
 
@@ -114,17 +121,44 @@ pub(super) async fn stop() {
     DashboardUart::stop().await;
 }
 
+async fn forward_radio(sender: RpcSender) {
+    let mut seq = 0;
+    loop {
+        if !super::state::ONLINE.wait().await {
+            continue;
+        }
+        // Subscribe only while online so a fresh session never replays old frames.
+        let mut rx: RadioReceiver = radio_event_receiver();
+        loop {
+            match select(super::state::ONLINE.wait(), rx.next_message()).await {
+                Either::First(_) => break,
+                Either::Second(WaitResult::Lagged(count)) => warn!("Dashboard missed {} radio frames", count),
+                Either::Second(WaitResult::Message(frame)) => {
+                    seq = VarSeq::wrapping_add_negative(seq);
+                    if sender.publish::<RadioEventTopic>(VarSeq::Seq4(seq), &frame).await.is_err() {
+                        warn!("Dashboard radio publish failed");
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[embassy_executor::task]
 pub async fn run(uart: DashboardUart, mut server: RpcServer) {
     uart.run(async || {
-        loop {
-            let error = server.run().await;
-            if matches!(error, ServerError::RxFatal(WireRxErrorKind::ConnectionClosed)) {
-                continue;
+        let sender = server.sender();
+        join(forward_radio(sender), async {
+            loop {
+                let error = server.run().await;
+                if matches!(error, ServerError::RxFatal(WireRxErrorKind::ConnectionClosed)) {
+                    continue;
+                }
+                warn!("Dashboard UART RPC transport error: {:?}", error);
+                Timer::after_millis(100).await;
             }
-            warn!("Dashboard UART RPC transport error: {:?}", error);
-            Timer::after_millis(100).await;
-        }
+        })
+        .await;
     })
     .await;
 }

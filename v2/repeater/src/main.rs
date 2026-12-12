@@ -41,7 +41,7 @@ bind_interrupts!(struct Irqs {
     CLOCK_POWER => vbus_detect::InterruptHandler;
 });
 
-const QUIET_PERIOD: Duration = Duration::from_millis(40);
+const QUIET_PERIOD: Duration = Duration::from_millis(60);
 const MAX_BUSY_RETRIES: u8 = 2;
 const QUEUE_CAPACITY: usize = 32;
 const USB_PACKET_SIZE: u16 = 64;

@@ -106,6 +106,7 @@ impl CarActions for CarActionContext<'_> {
 
 impl CarIgnitionOnActions for CarActionContext<'_> {
     async fn on_enter(&mut self) {
+        crate::tasks::radio::keep_on(true);
         info!("ignition on enter");
         self.dashboard_event_sender.send(DashboardEvent::PowerOn).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn)).await.ok();

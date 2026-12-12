@@ -11,11 +11,12 @@ use bridge_sync::{BridgeSync, SEARCH_LENGTH};
 use defmt::{Debug2Format, debug, info, warn};
 use delivery::{Attempt, TX_PACKETS};
 pub use delivery::{RadioSender, sender};
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either4, select4};
 use embassy_nrf::{Peri, peripherals};
 use embassy_sync::{
     blocking_mutex::raw::CriticalSectionRawMutex,
     pubsub::{DynSubscriber, PubSubChannel},
+    signal::Signal,
 };
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use types::{RxFrame, RxMessage};
@@ -23,6 +24,14 @@ use types::{RxFrame, RxMessage};
 use crate::prelude::{EinkEvent, EinkSender, eink_event_sender};
 
 const SEND_RETRY_DELAY: Duration = Duration::from_millis(2);
+
+static KEEP_ON: Signal<CriticalSectionRawMutex, bool> = Signal::new();
+
+/// Keep the manager listening between slots. Disabling restores scheduled sleep
+/// without cutting short sync searches or outstanding ACK windows.
+pub fn keep_on(enabled: bool) {
+    KEEP_ON.signal(enabled);
+}
 
 #[embassy_executor::task]
 pub async fn run_delivery() {
@@ -88,6 +97,7 @@ impl ScheduledRadio {
         let epoch = Instant::now();
         let mut search = BridgeSync::new(epoch);
         info!("Radio SYNC_SEARCH started at boot for up to {} ms", SEARCH_LENGTH.as_millis());
+        let mut always_listen = false;
         let mut next_slot = 0;
         let mut slot_end = epoch;
         let mut traffic_until = epoch;
@@ -124,14 +134,17 @@ impl ScheduledRadio {
             let guard_start = next_start.saturating_sub(SYNC_GUARD);
             let searching = search.active(now);
             let listen_until = slot_end.max(traffic_until);
-            if !searching && now >= listen_until && now < guard_start {
+            if !always_listen && !searching && now >= listen_until && now < guard_start {
                 if self.radio.awake() {
                     self.radio.sleep();
                     if let Some(slot) = confirmed_slot.take() {
                         slot.log(Instant::now());
                     }
                 }
-                Timer::at(guard_start.min(search.next_change(now))).await;
+                let wake_at = guard_start.min(search.next_change(now));
+                if let Ok(enabled) = with_deadline(wake_at, KEEP_ON.wait()).await {
+                    always_listen = enabled;
+                }
                 continue;
             }
 
@@ -205,8 +218,8 @@ impl ScheduledRadio {
                     core::future::pending::<()>().await;
                 }
             };
-            match select3(self.radio.receive(), outgoing, Timer::at(deadline)).await {
-                Either3::First(Ok(())) => match self.radio.decode() {
+            match select4(self.radio.receive(), KEEP_ON.wait(), outgoing, Timer::at(deadline)).await {
+                Either4::First(Ok(())) => match self.radio.decode() {
                     Some(Incoming::Reply { reply: SyncReply::Ack(confirmed), pending }) if confirmed == wire_slot => {
                         let confirmed_at = Instant::now();
                         if self.advertised_pending == Some(confirmed) {
@@ -264,7 +277,8 @@ impl ScheduledRadio {
                     Some(Incoming::Battery(mv)) => info!("Repeater battery voltage: {} mV", mv),
                     _ => {}
                 },
-                Either3::First(Err(error)) => warn!("Radio receive failed ({:?})", error),
+                Either4::Second(enabled) => always_listen = enabled,
+                Either4::First(Err(error)) => warn!("Radio receive failed ({:?})", error),
                 _ => {}
             }
         }

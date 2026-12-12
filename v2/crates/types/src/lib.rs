@@ -29,7 +29,7 @@ mod serializer;
 static CRC: Crc<u32> = Crc::<u32>::new(&CRC_32_ISCSI);
 static SHARED_KEY: &[u8; 32] = include_bytes!("../shared_key.bin");
 
-#[derive(Default, Debug, Format, PartialEq, Clone, Deserialize, Serialize)]
+#[derive(Default, Debug, Format, PartialEq, Clone, Deserialize, Serialize, Schema)]
 pub struct Obd2Frame {
     pub pid: u16,
     pub data: alloc::vec::Vec<u8>,
@@ -403,7 +403,7 @@ pub struct TxMessage {
     pub ack: bool,
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, Format, PartialEq, Clone, Copy, Deserialize, Serialize, Schema)]
 pub enum MessageId {
     Modem(u32),
     Obd2Dashboard(u32),
@@ -499,7 +499,7 @@ impl SerdeEncryptSharedKey for TxMessage {
     type S = serializer::PostcardSerializer<Self>;
 }
 
-#[derive(Debug, Format, Clone, Deserialize, Serialize)]
+#[derive(Debug, Format, Clone, Deserialize, Serialize, Schema)]
 pub enum Modem {
     Battery {
         voltage: f32,
@@ -518,7 +518,7 @@ pub enum Modem {
     Message(String),
 }
 
-#[derive(Debug, Format, Clone, Deserialize, Serialize)]
+#[derive(Debug, Format, Clone, Deserialize, Serialize, Schema)]
 pub enum GnssState {
     BackupMode,
     DisablingBackup,
@@ -527,7 +527,7 @@ pub enum GnssState {
     ErrorDisablingBackup,
 }
 
-#[derive(Debug, PartialEq, Format, Clone, Copy, Deserialize, Serialize)]
+#[derive(Debug, PartialEq, Format, Clone, Copy, Deserialize, Serialize, Schema)]
 pub struct GnssFix {
     pub latitude: f64,
     pub longitude: f64,
@@ -578,7 +578,7 @@ impl PartialEq for Modem {
     }
 }
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize)]
+#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, Schema)]
 pub enum RxFrame {
     TxFrameAck(MessageId),
     Modem(Modem),

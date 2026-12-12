@@ -25,6 +25,7 @@ pub struct IgnitionOffContext {
 
 impl super::CarIgnitionOffActions for super::CarIgnitionOffActionContext<'_> {
     async fn on_enter(&mut self) {
+        crate::tasks::radio::keep_on(false);
         let now = Instant::now();
         let last_ignition_on = *self.last_ignition_on.get_or_insert(now);
         let minutes_since_ignition = (now - last_ignition_on).as_secs() / 60;

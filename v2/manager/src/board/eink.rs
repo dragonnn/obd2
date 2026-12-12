@@ -3,7 +3,7 @@
 use alloc::vec::Vec;
 use core::{cell::RefCell, convert::Infallible};
 
-use defmt::info;
+use defmt::{info, trace};
 use embassy_nrf::{
     Peri,
     gpio::{Input, Level, Output, OutputDrive, Pull},
@@ -109,21 +109,21 @@ impl Eink {
     }
 
     async fn init_driver(driver: &mut PanelDriver) -> Result<(), Error> {
-        info!("eink controller init, pulsing RST");
+        trace!("eink controller init, pulsing RST");
         driver.init(&mut Delay).await?;
         driver.controller_mut().set_refresh_mode(Ssd1680RefreshMode::Full);
-        info!("eink controller initialized, BUSY high={:?}", driver.bus_mut().busy_is_high());
+        trace!("eink controller initialized, BUSY high={:?}", driver.bus_mut().busy_is_high());
         Ok(())
     }
 
     /// Reinitialize after power-off or deep sleep and restore the known image to controller RAM.
     pub async fn wakeup(&mut self) -> Result<(), Error> {
-        info!("eink wakeup, cached image={}", self.last_full_refresh.is_some());
+        trace!("eink wakeup, cached image={}", self.last_full_refresh.is_some());
         self.init().await?;
         if self.last_full_refresh.is_some() {
             Self::write_full_frame_pair(&mut self.driver, self.displayed).await?;
             self.base = BaseFrame::Ready;
-            info!("eink cached image restored to both RAM planes");
+            trace!("eink cached image restored to both RAM planes");
         }
         Ok(())
     }
@@ -199,7 +199,7 @@ impl Eink {
         driver.controller_mut().set_refresh_mode(Ssd1680RefreshMode::Partial);
         driver.set_window(x, y, x_end, y_end).await?;
         driver.set_cursor(x, y).await?;
-        info!("eink partial refresh start, {} bytes, BUSY high={:?}", frame.len(), driver.bus_mut().busy_is_high());
+        trace!("eink partial refresh start, {} bytes, BUSY high={:?}", frame.len(), driver.bus_mut().busy_is_high());
         let started = Instant::now();
         // On this HAT, cycling analog power with 0xFF progressively fades black.
         // Keep the analog supply and clock on until the end of the partial series.
@@ -299,7 +299,7 @@ impl Eink {
         Timer::after_millis(1).await;
         bus.wait_busy(true).await?;
         driver.controller_mut().set_refresh_mode(Ssd1680RefreshMode::Full);
-        info!("eink analog shutdown complete (0x83)");
+        trace!("eink analog shutdown complete (0x83)");
         Ok(())
     }
 

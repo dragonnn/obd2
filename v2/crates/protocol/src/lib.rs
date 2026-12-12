@@ -12,7 +12,7 @@
 #![no_std]
 
 use postcard_rpc::{TopicDirection, endpoints, topics};
-use types::Pid;
+use types::{Pid, RxFrame};
 
 pub const MAX_ECHO_BYTES: usize = 128;
 
@@ -45,6 +45,7 @@ topics! {
     direction = TopicDirection::ToClient;
     | TopicTy              | MessageTy | Path                     |
     | -------              | --------- | ----                     |
+    | RadioEventTopic      | RxFrame   | "dashboard/radio-event"  |
     | HostProbeTopic       | ControlId | "dashboard/host-probe"   |
     | ShutdownRequestTopic | ControlId | "dashboard/shutdown-req" |
 }

@@ -37,6 +37,7 @@ impl ShutdownContext {
 
 impl CarShutdownActions for CarShutdownActionContext<'_> {
     async fn on_enter(&mut self) {
+        crate::tasks::radio::keep_on(false);
         let Some(CarEvent::Shutdown(ShutdownEvent::Requested(request))) = self.triggering_event() else {
             unreachable!("Shutdown requires a shutdown request");
         };

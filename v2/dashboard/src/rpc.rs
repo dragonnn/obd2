@@ -12,12 +12,13 @@ use postcard_rpc::header::{VarSeq, VarSeqKind};
 use postcard_rpc::host_client::{HostClient, HostErr, IoClosed, MultiSubRxError};
 use postcard_rpc::standard_icd::WireError;
 use protocol::{
-    HostAliveEndpoint, HostProbeTopic, Obd2PidTopic, ShutdownAckEndpoint, ShutdownRequestTopic,
+    HostAliveEndpoint, HostProbeTopic, Obd2PidTopic, RadioEventTopic, ShutdownAckEndpoint,
+    ShutdownRequestTopic,
 };
 use tokio::sync::broadcast;
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
-use types::Pid;
+use types::{Pid, RxFrame};
 
 use crate::context::AppContext;
 
@@ -34,7 +35,7 @@ const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 pub async fn start(app_context: AppContext) {
     let mut shutdown_started = false;
     loop {
-        match serve(&mut shutdown_started, &app_context.obd2_pid_updates).await {
+        match serve(&mut shutdown_started, &app_context).await {
             Ok(()) => debug!("UART RPC connection closed"),
             Err(error) => warn!(port = UART, %error, "UART RPC disconnected"),
         }
@@ -44,7 +45,7 @@ pub async fn start(app_context: AppContext) {
 
 async fn serve(
     shutdown_started: &mut bool,
-    pid_updates: &broadcast::Sender<Pid>,
+    app_context: &AppContext,
 ) -> Result<(), Box<dyn Error>> {
     let client = HostClient::<WireError>::try_new_serial_cobs(
         UART,
@@ -57,8 +58,8 @@ async fn serve(
 
     // Subscribe per connection so reconnects start with fresh readings.
     let result = tokio::select! {
-        result = answer(&client, shutdown_started) => result,
-        result = publish_pids(&client, pid_updates.subscribe()) => result.map_err(Into::into),
+        result = answer(&client, shutdown_started, &app_context.radio_events) => result,
+        result = publish_pids(&client, app_context.obd2_pid_updates.subscribe()) => result.map_err(Into::into),
     };
 
     // Stop the I/O workers that were spawned for this connection.
@@ -92,7 +93,11 @@ async fn publish_pids(
 async fn answer(
     client: &HostClient<WireError>,
     shutdown_started: &mut bool,
+    radio_events: &broadcast::Sender<RxFrame>,
 ) -> Result<(), Box<dyn Error>> {
+    let mut radio = client
+        .subscribe_multi::<RadioEventTopic>(SUBSCRIPTION_QUEUE)
+        .await?;
     let mut probes = client
         .subscribe_multi::<HostProbeTopic>(SUBSCRIPTION_QUEUE)
         .await?;
@@ -103,8 +108,14 @@ async fn answer(
 
     loop {
         tokio::select! {
+            event = radio.recv() => {
+                if let Some(frame) = recv(event, "radio event")? {
+                    info!(?frame, "Received radio event");
+                    let _ = radio_events.send(frame);
+                }
+            }
             probe = probes.recv() => {
-                let Some(id) = recv(&probe, "host probe")? else {
+                let Some(id) = recv(probe, "host probe")? else {
                     continue;
                 };
                 match timeout(REPLY_TIMEOUT, client.send_resp::<HostAliveEndpoint>(&id)).await {
@@ -116,7 +127,7 @@ async fn answer(
                 }
             }
             request = shutdowns.recv() => {
-                let Some(id) = recv(&request, "shutdown request")? else {
+                let Some(id) = recv(request, "shutdown request")? else {
                     continue;
                 };
                 match timeout(REPLY_TIMEOUT, client.send_resp::<ShutdownAckEndpoint>(&id)).await {
@@ -140,12 +151,9 @@ async fn answer(
 
 /// Extract a topic message. `None` means the subscription lagged and dropped
 /// messages; the firmware retries its probe, so keep the connection open.
-fn recv<T: Copy>(
-    received: &Result<T, MultiSubRxError>,
-    what: &str,
-) -> Result<Option<T>, Box<dyn Error>> {
+fn recv<T>(received: Result<T, MultiSubRxError>, what: &str) -> Result<Option<T>, Box<dyn Error>> {
     match received {
-        Ok(message) => Ok(Some(*message)),
+        Ok(message) => Ok(Some(message)),
         Err(MultiSubRxError::IoClosed) => Err(io::Error::new(
             io::ErrorKind::NotConnected,
             format!("{what} subscription closed"),

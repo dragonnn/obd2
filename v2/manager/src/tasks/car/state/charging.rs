@@ -32,6 +32,7 @@ impl Default for CheckChargingContext {
 
 impl CarCheckChargingActions for CarCheckChargingActionContext<'_> {
     async fn on_enter(&mut self) {
+        crate::tasks::radio::keep_on(false);
         let Some(CarEvent::Charging(ChargingEvent::Check(car_is_open))) = self.triggering_event() else {
             unreachable!("CheckCharging requires a charging check request");
         };
@@ -76,6 +77,7 @@ pub struct ChargingContext {
 
 impl CarChargingActions for CarChargingActionContext<'_> {
     async fn on_enter(&mut self) {
+        crate::tasks::radio::keep_on(true);
         self.local.charger_seen = false;
         self.local.missed_charger_polls = 0;
         info!("charging enter");

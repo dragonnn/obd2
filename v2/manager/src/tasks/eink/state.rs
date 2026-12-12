@@ -96,7 +96,7 @@ impl EinkInitActions for EinkActionContext<'_> {
         self.needs_wakeup = !matches!(result, Ok(Ok(())));
         self.needs_full_refresh = self.needs_wakeup;
         match result {
-            Ok(Ok(())) => info!("eink startup clear complete"),
+            Ok(Ok(())) => trace!("eink startup clear complete"),
             Ok(Err(error)) => warn!("eink startup clear failed: {}", error),
             Err(_) => warn!("eink startup clear timed out"),
         }
@@ -165,7 +165,7 @@ impl EinkActions for EinkActionContext<'_> {
             }
             EinkEvent::Refresh(_) => unreachable!(),
         };
-        info!("eink update {}, wakeup_required={}", label.as_str(), self.needs_wakeup);
+        trace!("eink update {}, wakeup_required={}", label.as_str(), self.needs_wakeup);
         let eink = &mut self.eink;
         let row_offset = row * STATUS_ROW_HEIGHT;
         // Rotate90 maps screen rows to native X. Align the windows to separate RAM bytes.
@@ -188,7 +188,7 @@ impl EinkStatusUpdateActions for EinkActionContext<'_> {
         let Some(&EinkEvent::Refresh(panel_x)) = self.triggering_event() else { unreachable!() };
         let row_width = self.eink.size().width - 2 * STATUS_MARGIN;
         self.flush_row(panel_x, row_width).await;
-        info!("eink idle, power-off in {} s without another update", IDLE_TIMEOUT.as_secs());
+        trace!("eink idle, power-off in {} s without another update", IDLE_TIMEOUT.as_secs());
     }
 }
 
@@ -220,7 +220,7 @@ impl EinkActionContext<'_> {
         self.needs_wakeup = !matches!(result, Ok(Ok(())));
         self.needs_full_refresh = self.needs_wakeup;
         match result {
-            Ok(Ok(())) => info!("eink update completed in {} ms", started.elapsed().as_millis()),
+            Ok(Ok(())) => trace!("eink update completed in {} ms", started.elapsed().as_millis()),
             Ok(Err(error)) => warn!("e-ink update at x={} failed: {}", panel_x, error),
             Err(_) => warn!("e-ink update at x={} timed out", panel_x),
         }

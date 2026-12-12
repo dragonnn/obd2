@@ -1,4 +1,4 @@
-use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, signal::Signal};
 use embassy_time::{Duration as TimeDuration, Instant, Timer, with_timeout};
 use hsmc::{Duration, statechart};
 use postcard_rpc::header::VarSeq;
@@ -9,6 +9,8 @@ use crate::{
     board::DashboardPower,
     prelude::{EinkEvent, EinkSender, eink_event_sender},
 };
+
+pub(super) static ONLINE: Signal<CriticalSectionRawMutex, bool> = Signal::new();
 
 const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 const BOOT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -174,6 +176,7 @@ statechart! {
 
             state Online {
                 entry: send_first_probe;
+                exit: stop_forwarding;
                 on(every PROBE_INTERVAL) => check_health;
                 on(EchoReply { id: ControlId }) => check_echo;
                 on(Unresponsive) => Retry;
@@ -292,8 +295,13 @@ impl DashboardStartingActions for DashboardActionContext<'_> {
 
 impl DashboardOnlineActions for DashboardActionContext<'_> {
     async fn send_first_probe(&mut self) {
+        ONLINE.signal(true);
         self.report_eink_state(DashboardState::Online);
         self.probe(TX_TIMEOUT).await;
+    }
+
+    async fn stop_forwarding(&mut self) {
+        ONLINE.signal(false);
     }
 
     async fn check_health(&mut self) {

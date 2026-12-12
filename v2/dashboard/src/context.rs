@@ -2,7 +2,7 @@ use dashmap::DashSet;
 use std::sync::Arc;
 use tokio::sync::{Mutex, broadcast, mpsc, watch};
 
-use types::{Pid, PidKind};
+use types::{Pid, PidKind, RxFrame};
 
 use crate::can::obd2::{Obd2Event, Obd2PidSets};
 
@@ -12,6 +12,7 @@ const OBD2_PID_UPDATE_QUEUE: usize = 32;
 pub struct AppContext {
     pub obd2_pids: Arc<DashSet<Pid>>,
     obd2_pids_refreshed: watch::Sender<()>,
+    pub radio_events: broadcast::Sender<RxFrame>,
     pub obd2_pid_updates: broadcast::Sender<Pid>,
 
     pub obd2_pids_events: mpsc::UnboundedSender<Obd2Event>,
@@ -26,6 +27,7 @@ pub struct AppContextHandles {
 impl AppContext {
     pub fn new() -> (Self, AppContextHandles) {
         let (obd2_pids_refreshed, _) = watch::channel(());
+        let (radio_events, _) = broadcast::channel(16);
         let (obd2_pid_updates, _) = broadcast::channel(OBD2_PID_UPDATE_QUEUE);
 
         let (obd2_pids_events_tx, obd2_pids_events_rx) = mpsc::unbounded_channel();
@@ -38,6 +40,7 @@ impl AppContext {
             Self {
                 obd2_pids: Arc::new(DashSet::new()),
                 obd2_pids_refreshed,
+                radio_events,
                 obd2_pid_updates,
 
                 obd2_pids_events: obd2_pids_events_tx,
