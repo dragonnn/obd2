@@ -38,6 +38,7 @@ pub enum EinkEvent {
     CarState(EinkCarState),
     DashboardState(DashboardState),
     RadioState(RadioState),
+    Refresh(u32),
 }
 
 pub struct EinkContext {
@@ -55,9 +56,11 @@ statechart! {
         events: EinkEvent;
         default(Init);
 
-        on(CarState(_)) => StatusUpdate;
-        on(DashboardState(_)) => StatusUpdate;
-        on(RadioState(_)) => StatusUpdate;
+        on(CarState(_)) => update_row;
+        on(DashboardState(_)) => update_row;
+        on(RadioState(_)) => update_row;
+
+        on(Refresh(_)) => StatusUpdate;
 
         state Init {
             entry: clear_display;
@@ -101,28 +104,28 @@ impl EinkInitActions for EinkActionContext<'_> {
 
 impl EinkSleepActions for EinkActionContext<'_> {
     async fn on_enter(&mut self) {
-        /*if !self.needs_wakeup {
-            match with_timeout(REFRESH_TIMEOUT, self.eink.flush_full()).await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => warn!("eink refresh before power-off failed: {}", error),
-                Err(_) => warn!("eink refresh before power-off timed out"),
-            }
-        }*/
-        self.eink.power_off();
+        if let Err(error) = self.eink.power_off().await {
+            warn!("eink analog shutdown failed: {}", error);
+        }
         self.needs_wakeup = true;
         info!("eink powered off, RST low");
     }
 }
 
-impl EinkStatusUpdateActions for EinkActionContext<'_> {
-    async fn display_state(&mut self) {
-        let (row, label, changed) = match *self.triggering_event().expect("StatusUpdate requires a state event") {
+impl EinkActions for EinkActionContext<'_> {
+    // An action without a transition leaves Sleep and the Idle timer untouched.
+    async fn update_row(&mut self) {
+        let (row, label) = match *self.triggering_event().expect("update_row requires a state event") {
             EinkEvent::CarState(state) => {
-                let changed = self.car_state.replace(state) != Some(state);
-                (0, heapless::format!(64; "Car: {state}").unwrap(), changed)
+                if self.car_state.replace(state) == Some(state) && !self.needs_full_refresh {
+                    return;
+                }
+                (0, heapless::format!(64; "Car: {state}").unwrap())
             }
             EinkEvent::DashboardState(state) => {
-                let changed = self.dashboard_state.replace(state) != Some(state);
+                if self.dashboard_state.replace(state) == Some(state) && !self.needs_full_refresh {
+                    return;
+                }
                 let parent = match state {
                     DashboardState::CutPower | DashboardState::MinimumOffTime | DashboardState::ReadyToPowerOn => {
                         "PowerOff-"
@@ -133,41 +136,41 @@ impl EinkStatusUpdateActions for EinkActionContext<'_> {
                     | DashboardState::WaitBeforePowerOff => "Stopping-",
                     _ => "",
                 };
-                (1, heapless::format!(64; "Dashboard: {parent}{state:?}").unwrap(), changed)
+                (1, heapless::format!(64; "Dashboard: {parent}{state:?}").unwrap())
             }
             EinkEvent::RadioState(state) => {
-                let changed = self.radio_state.replace(state) != Some(state);
-                (2, heapless::format!(64; "Sync: {state}").unwrap(), changed)
+                if self.radio_state.replace(state) == Some(state) && !self.needs_full_refresh {
+                    return;
+                }
+                (2, heapless::format!(64; "Sync: {state}").unwrap())
             }
+            EinkEvent::Refresh(_) => unreachable!(),
         };
-
-        let needs_full_refresh = self.needs_full_refresh;
-        if !changed && !needs_full_refresh {
-            return;
-        }
-        let label = label.as_str();
-
-        let needs_wakeup = self.needs_wakeup;
-        info!("eink update {}, wakeup_required={}", label, needs_wakeup);
+        info!("eink update {}, wakeup_required={}", label.as_str(), self.needs_wakeup);
         let eink = &mut self.eink;
         let row_offset = row * STATUS_ROW_HEIGHT;
         // Rotate90 maps screen rows to native X. Align the windows to separate RAM bytes.
         let row_top = WIDTH % 8 + row_offset;
         let row_width = eink.size().width - 2 * STATUS_MARGIN;
-        if changed {
-            let region = Rectangle::new(
-                Point::new(STATUS_MARGIN as i32, row_top as i32),
-                Size::new(row_width, STATUS_ROW_HEIGHT),
-            );
-            eink.fill_solid(&region, BACKGROUND_COLOR).unwrap();
+        let region =
+            Rectangle::new(Point::new(STATUS_MARGIN as i32, row_top as i32), Size::new(row_width, STATUS_ROW_HEIGHT));
+        eink.fill_solid(&region, BACKGROUND_COLOR).unwrap();
 
-            let font = MonoTextStyle::new(&PROFONT_9_POINT, FOREGROUND_COLOR);
-            let style = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build();
-            let top_right = Point::new(region.columns().end - 1, (STATUS_MARGIN + row_offset) as i32);
-            Text::with_text_style(label, top_right, font, style).draw(&mut eink.clipped(&region)).unwrap();
-        }
+        let font = MonoTextStyle::new(&PROFONT_9_POINT, FOREGROUND_COLOR);
+        let style = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build();
+        let top_right = Point::new(region.columns().end - 1, (STATUS_MARGIN + row_offset) as i32);
+        Text::with_text_style(label.as_str(), top_right, font, style).draw(&mut eink.clipped(&region)).unwrap();
+        self.emit(EinkEvent::Refresh(WIDTH - row_top - STATUS_ROW_HEIGHT)).unwrap();
+    }
+}
 
-        let panel_x = WIDTH - row_top - STATUS_ROW_HEIGHT;
+impl EinkStatusUpdateActions for EinkActionContext<'_> {
+    async fn display_state(&mut self) {
+        let Some(&EinkEvent::Refresh(panel_x)) = self.triggering_event() else { unreachable!() };
+        let needs_full_refresh = self.needs_full_refresh;
+        let needs_wakeup = self.needs_wakeup;
+        let eink = &mut self.eink;
+        let row_width = eink.size().width - 2 * STATUS_MARGIN;
         let started = Instant::now();
         let result = with_timeout(REFRESH_TIMEOUT, async {
             if needs_wakeup {
@@ -192,8 +195,8 @@ impl EinkStatusUpdateActions for EinkActionContext<'_> {
         self.needs_full_refresh = self.needs_wakeup;
         match result {
             Ok(Ok(())) => info!("eink update completed in {} ms", started.elapsed().as_millis()),
-            Ok(Err(error)) => warn!("e-ink update for {} failed: {}", label, error),
-            Err(_) => warn!("e-ink update for {} timed out", label),
+            Ok(Err(error)) => warn!("e-ink update at x={} failed: {}", panel_x, error),
+            Err(_) => warn!("e-ink update at x={} timed out", panel_x),
         }
         info!("eink idle, power-off in {} s without another update", IDLE_TIMEOUT.as_secs());
     }

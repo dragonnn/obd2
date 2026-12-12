@@ -135,6 +135,122 @@ mod tests {
 
     #[test]
     #[timeout(60)]
+    async fn eink_black_power_cycle() {
+        run_black_cycles(false).await;
+    }
+
+    #[test]
+    #[timeout(60)]
+    async fn eink_toggle_power_cycle() {
+        run_black_cycles(true).await;
+    }
+
+    async fn run_black_cycles(toggle_patch: bool) {
+        let mut board = board::setup();
+        let display = &mut board.eink;
+        // Match the first rotated status row in native panel coordinates.
+        let size = display.size();
+        let width = profont::PROFONT_9_POINT.character_size.height.next_multiple_of(8);
+        let x = size.width / 8 * 8 - width;
+        let margin = 6;
+
+        display.clear(BinaryColor::On).unwrap();
+        defmt::unwrap!(display.init().await);
+        defmt::unwrap!(display.flush_full().await);
+        defmt::unwrap!(display.power_off().await);
+        defmt::info!("Black reference established. Watch for fading inside and outside the first row.");
+
+        // The sixth update would trigger the driver's automatic full refresh.
+        for cycle in 1..=5 {
+            Timer::after_secs(5).await;
+            defmt::info!("Black background {}/5 waking panel", cycle);
+            defmt::unwrap!(display.wakeup().await);
+            let mut row = defmt::unwrap!(display.prepare_partial_update(x, margin, width, size.height - 2 * margin));
+            if toggle_patch {
+                let white = cycle % 2 == 1;
+                let patch = Rectangle::with_center(row.bounding_box().center(), Size::new(12, 32));
+                row.fill_solid(&patch, if white { BinaryColor::Off } else { BinaryColor::On }).unwrap();
+                defmt::info!("Center patch white={}", white);
+            }
+            defmt::unwrap!(row.flush().await);
+            defmt::unwrap!(display.power_off().await);
+            defmt::info!("Black background {}/5 complete, panel off", cycle);
+        }
+    }
+
+    #[test]
+    #[timeout(60)]
+    async fn eink_text_power_cycle() {
+        run_text_updates(true).await;
+    }
+
+    #[test]
+    #[timeout(60)]
+    async fn eink_text_once_fc() {
+        run_text_updates(false).await;
+    }
+
+    async fn run_text_updates(power_cycle: bool) {
+        use manager::board::eink::{DisplayRotation, WIDTH};
+        use profont::PROFONT_9_POINT;
+
+        let mut board = board::setup();
+        let display = &mut board.eink;
+        display.set_rotation(DisplayRotation::Rotate90);
+        display.clear(BinaryColor::On).unwrap();
+        defmt::unwrap!(display.init().await);
+        defmt::unwrap!(display.flush_full().await);
+        // Match the status task's first row, including its text inset and native RAM window.
+        let margin = 6;
+        let top = WIDTH % 8;
+        let height = PROFONT_9_POINT.character_size.height.next_multiple_of(8);
+        let width = display.size().width - 2 * margin;
+        let region = Rectangle::new(Point::new(margin as i32, top as i32), Size::new(width, height));
+        let anchor = Point::new(region.columns().end - 1, margin as i32);
+        let font = MonoTextStyle::new(&PROFONT_9_POINT, BinaryColor::Off);
+        let style = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build();
+        let labels = ["Car: AwaitIgnition", "Car: On", "Car: CheckCharging", "Car: Charging", "Car: Off"];
+
+        for label in labels {
+            if power_cycle {
+                defmt::unwrap!(display.power_off().await);
+            }
+            Timer::after_secs(5).await;
+            defmt::info!("E-ink text update '{}'", label);
+            display.fill_solid(&region, BinaryColor::On).unwrap();
+            Text::with_text_style(label, anchor, font, style).draw(&mut display.clipped(&region)).unwrap();
+            if power_cycle {
+                defmt::unwrap!(display.wakeup().await);
+            }
+            let mut row = defmt::unwrap!(display.prepare_partial_update(WIDTH - top - height, margin, height, width));
+            defmt::unwrap!(row.flush().await);
+        }
+        defmt::unwrap!(display.power_off().await);
+    }
+
+    #[test]
+    #[timeout(60)]
+    async fn eink_refresh_budget() {
+        let mut display = board::setup().eink;
+        display.clear(BinaryColor::On).unwrap();
+        defmt::unwrap!(display.init().await);
+        defmt::unwrap!(display.flush_full().await);
+        defmt::unwrap!(display.flush().await);
+        // Force a full refresh while partials are still allowed. This must
+        // restart the budget for both full-frame and region flushes.
+        defmt::unwrap!(display.flush_full().await);
+        for index in 1..=7 {
+            let start = Instant::now();
+            let mut row = defmt::unwrap!(display.prepare_partial_update(0, 0, 16, 16));
+            defmt::unwrap!(row.flush().await);
+            let elapsed = start.elapsed().as_millis();
+            defmt::assert!((elapsed > 1500) == (index == 6), "update {} took {} ms", index, elapsed);
+        }
+        defmt::unwrap!(display.power_off().await);
+    }
+
+    #[test]
+    #[timeout(60)]
     async fn eink_partial_update() {
         let total = 7;
         let mut board = board::setup();
@@ -155,7 +271,7 @@ mod tests {
 
         let mut ticker = Ticker::every(Duration::from_secs(5));
         for current in 1..=total {
-            display.power_off();
+            defmt::unwrap!(display.power_off().await);
             ticker.next().await;
             defmt::unwrap!(display.wakeup().await, "E-ink wakeup failed");
 
@@ -174,7 +290,7 @@ mod tests {
             }
             defmt::info!("E-ink update {} took {} ms", current, started.elapsed().as_millis());
         }
-        display.power_off();
+        defmt::unwrap!(display.power_off().await);
     }
 
     fn draw_counter(update: &mut PartialUpdate<'_>, current: u32, total: u32) {

@@ -16,7 +16,7 @@ use embedded_graphics::{pixelcolor::BinaryColor, prelude::*};
 use embedded_hal::digital::{ErrorType, InputPin, OutputPin};
 use embedded_hal_async::digital::Wait;
 pub use epdsi::graphics::buffer::DisplayRotation;
-use epdsi::{bus::EpdBusError, graphics::buffer::PageBuffer, prelude::*};
+use epdsi::{bus::EpdBusError, controllers::ssd168x::cmd, graphics::buffer::PageBuffer, prelude::*};
 use static_cell::{ConstStaticCell, StaticCell};
 
 use super::{SpiBus, SpiDevice, spi::apply_spim3_disable_workaround};
@@ -48,6 +48,14 @@ type DisplayBus = SpiBusWrapper<DisplaySpi, DataCommand, Reset, Busy>;
 type PanelDriver = EpdDriver<DisplayBus, Ssd1680Controller, Waveshare213>;
 pub type Error = EpdBusError<<SpiDevice as embedded_hal::spi::ErrorType>::Error, Infallible, Infallible, Infallible>;
 
+#[derive(Clone, Copy, PartialEq, defmt::Format)]
+enum BaseFrame {
+    Missing,
+    // The first partial after a full waveform needs a reset and RAM restore.
+    AfterFull,
+    Ready,
+}
+
 /// Monochrome drawing target defaulting to native panel coordinates.
 /// `On` draws black and `Off` draws white. Call [`Self::flush`] to refresh the panel.
 pub struct Eink {
@@ -58,8 +66,7 @@ pub struct Eink {
     displayed: &'static mut [u8; FRAME_BYTES],
     last_full_refresh: Option<Instant>,
     partial_refreshes: u8,
-    // Both SSD1680 RAM planes contain the displayed image.
-    has_base_frame: bool,
+    base: BaseFrame,
 }
 
 impl Eink {
@@ -90,13 +97,14 @@ impl Eink {
             displayed: DISPLAYED_FRAME.take(),
             last_full_refresh: None,
             partial_refreshes: 0,
-            has_base_frame: false,
+            base: BaseFrame::Missing,
         }
     }
 
     /// Power up, reset, and initialize the display. Call again after power-off or deep sleep.
     pub async fn init(&mut self) -> Result<(), Error> {
-        self.has_base_frame = false;
+        self.base = BaseFrame::Missing;
+        Self::stop_analog_drive(&mut self.driver).await?;
         Self::init_driver(&mut self.driver).await
     }
 
@@ -114,7 +122,7 @@ impl Eink {
         self.init().await?;
         if self.last_full_refresh.is_some() {
             Self::write_full_frame_pair(&mut self.driver, self.displayed).await?;
-            self.has_base_frame = true;
+            self.base = BaseFrame::Ready;
             info!("eink cached image restored to both RAM planes");
         }
         Ok(())
@@ -122,22 +130,28 @@ impl Eink {
 
     /// Return the timestamp to retain for a partial refresh. A cancelled refresh
     /// leaves the cached image invalid so the next flush establishes a full frame.
-    fn begin_refresh(&mut self) -> Option<Instant> {
-        let has_base_frame = core::mem::take(&mut self.has_base_frame);
-        self.last_full_refresh.take().filter(|last| {
-            has_base_frame && self.partial_refreshes < MAX_PARTIAL_REFRESHES && last.elapsed() < MAX_FULL_REFRESH_AGE
-        })
+    async fn begin_refresh(&mut self, force_full: bool) -> Result<Option<Instant>, Error> {
+        let partial = !force_full
+            && self.base != BaseFrame::Missing
+            && self.partial_refreshes < MAX_PARTIAL_REFRESHES
+            && self.last_full_refresh.is_some_and(|last| last.elapsed() < MAX_FULL_REFRESH_AGE);
+        if partial && self.base == BaseFrame::AfterFull {
+            self.wakeup().await?;
+        }
+        self.base = BaseFrame::Missing;
+        Ok(self.last_full_refresh.take().filter(|_| partial))
     }
 
     fn finish_refresh(&mut self, previous_full_refresh: Option<Instant>) {
         if let Some(last) = previous_full_refresh {
             self.last_full_refresh = Some(last);
             self.partial_refreshes += 1;
+            self.base = BaseFrame::Ready;
         } else {
             self.last_full_refresh = Some(Instant::now());
             self.partial_refreshes = 0;
+            self.base = BaseFrame::AfterFull;
         }
-        self.has_base_frame = true;
     }
 
     async fn write_full_frame_pair(driver: &mut PanelDriver, frame: &[u8]) -> Result<(), Error> {
@@ -159,6 +173,7 @@ impl Eink {
         info!("eink full refresh waiting for idle, BUSY high={:?}", driver.bus_mut().busy_is_high());
         driver.bus_mut().wait_busy(true).await?;
         if driver.controller().refresh_mode() == Ssd1680RefreshMode::Partial {
+            Self::stop_analog_drive(driver).await?;
             Self::init_driver(driver).await?;
         }
         Self::write_full_frame_pair(driver, frame).await?;
@@ -186,7 +201,15 @@ impl Eink {
         driver.set_cursor(x, y).await?;
         info!("eink partial refresh start, {} bytes, BUSY high={:?}", frame.len(), driver.bus_mut().busy_is_high());
         let started = Instant::now();
-        driver.display_frame(ColorChannel::BlackWhite, frame, &mut Delay).await?;
+        // On this HAT, cycling analog power with 0xFF progressively fades black.
+        // Keep the analog supply and clock on until the end of the partial series.
+        driver.write_frame(ColorChannel::BlackWhite, frame).await?;
+        let bus = driver.bus_mut();
+        bus.send_command_with_data(cmd::BORDER_WAVEFORM_CONTROL, &[0x80]).await?;
+        bus.send_command_with_data(cmd::UPDATE_DISPLAY_CTRL2, &[0xFC]).await?;
+        bus.send_command(cmd::MASTER_ACTIVATE).await?;
+        bus.wait_busy_assert(&mut Delay, true, 500).await?;
+        bus.wait_busy(true).await?;
         info!(
             "eink partial refresh finished in {} ms, BUSY high={:?}, syncing RAM planes",
             started.elapsed().as_millis(),
@@ -215,14 +238,14 @@ impl Eink {
     async fn flush_inner(&mut self, full: bool) -> Result<(), Error> {
         info!(
             "eink flush base_frame={} partials={}/{} last_full_age_s={:?}",
-            self.has_base_frame,
+            self.base,
             self.partial_refreshes,
             MAX_PARTIAL_REFRESHES,
             self.last_full_refresh.map(|last| last.elapsed().as_secs()),
         );
-        let previous_full_refresh = self.begin_refresh();
+        let previous_full_refresh = self.begin_refresh(full).await?;
         let frame = self.frame.as_slice();
-        if previous_full_refresh.is_some() && !full {
+        if previous_full_refresh.is_some() {
             Self::refresh_partial(&mut self.driver, 0, 0, WIDTH - 1, HEIGHT - 1, frame).await?;
         } else {
             Self::refresh_full(&mut self.driver, frame).await?;
@@ -260,14 +283,35 @@ impl Eink {
     }
 
     pub async fn sleep(&mut self) -> Result<(), Error> {
-        self.has_base_frame = false;
+        self.base = BaseFrame::Missing;
+        Self::stop_analog_drive(&mut self.driver).await?;
         self.driver.sleep(&mut Delay).await
     }
 
-    /// Hold RST low to shut off the HAT's power switch.
-    pub fn power_off(&mut self) {
-        self.has_base_frame = false;
+    async fn stop_analog_drive(driver: &mut PanelDriver) -> Result<(), Error> {
+        if driver.controller().refresh_mode() != Ssd1680RefreshMode::Partial {
+            return Ok(());
+        }
+        let bus = driver.bus_mut();
+        bus.wait_busy(true).await?;
+        bus.send_command_with_data(cmd::UPDATE_DISPLAY_CTRL2, &[0x83]).await?;
+        bus.send_command(cmd::MASTER_ACTIVATE).await?;
+        Timer::after_millis(1).await;
+        bus.wait_busy(true).await?;
+        driver.controller_mut().set_refresh_mode(Ssd1680RefreshMode::Full);
+        info!("eink analog shutdown complete (0x83)");
+        Ok(())
+    }
+
+    /// Stop the partial drive before cutting HAT power. Always lower RST,
+    /// even if the controller stops responding.
+    pub async fn power_off(&mut self) -> Result<(), Error> {
+        self.base = BaseFrame::Missing;
+        let result =
+            embassy_time::with_timeout(Duration::from_secs(2), Self::stop_analog_drive(&mut self.driver)).await;
         self.reset.set_level(Level::Low);
+        self.driver.controller_mut().set_refresh_mode(Ssd1680RefreshMode::Full);
+        result.unwrap_or(Err(EpdBusError::Timeout))
     }
 }
 
@@ -330,10 +374,10 @@ impl PartialUpdate<'_> {
     /// Apply the requested region to a known base frame. A full waveform is used
     /// when the count or age limit expires, preserving pixels outside the region.
     pub async fn flush(&mut self) -> Result<(), PartialUpdateError> {
-        if !self.eink.has_base_frame {
+        if self.eink.base == BaseFrame::Missing {
             return Err(PartialUpdateError::NeedsFullRefresh);
         }
-        let previous_full_refresh = self.eink.begin_refresh();
+        let previous_full_refresh = self.eink.begin_refresh(false).await?;
         let x_start = self.x / 8 * 8;
         let x_end = self.x + self.size.width - 1;
         let y_end = self.y + self.size.height - 1;
