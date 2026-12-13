@@ -6,4 +6,7 @@ pub use crate::tasks::{
     dashboard::state::{DashboardEvent, DashboardSender, sender as dashboard_event_sender},
     eink::state::{EinkCarState, EinkEvent, EinkSender, sender as eink_event_sender},
     radio::{RadioReceiver, RadioSender, receiver as radio_event_receiver, sender as radio_event_sender},
+    telemetry::{
+        Source as TelemetryPidSource, TelemetryUpdatePidSender, update_pid_sender as telemetry_update_pid_sender,
+    },
 };

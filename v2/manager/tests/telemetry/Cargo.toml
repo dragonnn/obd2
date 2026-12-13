@@ -18,4 +18,5 @@ embassy-sync = "0.8"
 embassy-time = { version = "0.5.2", features = ["mock-driver", "generic-queue-8"] }
 heapless = "0.9.4"
 hsmc = { path = "../../../crates/hsmc/hsmc", features = ["embassy"] }
+strum = { version = "0.28", default-features = false }
 types = { path = "../../../crates/types", default-features = false, features = ["std", "id_obd2dashboard"] }

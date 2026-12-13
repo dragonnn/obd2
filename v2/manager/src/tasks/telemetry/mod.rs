@@ -1,4 +1,4 @@
-// Reporting policy only. The draft starts idle, with no producers or radio sender.
+// PID collection runs even while the reporting state machine is idle.
 use core::future::{pending, poll_fn};
 
 use embassy_sync::{
@@ -8,11 +8,10 @@ use embassy_sync::{
 };
 use embassy_time::{Duration as TimeDuration, Instant, Timer};
 use hsmc::{Duration, statechart};
-use store::{PendingPidReports, PidReports, Source};
+pub use store::Source;
+use store::{PendingPidReports, PidReports};
 use types::{Pid, PidError, State, TxFrame};
 
-// Producer API is intentionally unused until integration.
-#[allow(dead_code)]
 pub mod store;
 
 const HEARTBEAT: Duration = Duration::from_secs(60);
@@ -23,9 +22,21 @@ const FRAME_GAP: TimeDuration = TimeDuration::from_millis(25);
 
 static STORE: Mutex<CriticalSectionRawMutex, PidReports> = Mutex::new(PidReports::new());
 
-#[allow(dead_code)]
-pub async fn update_pid(source: Source, pid: Pid) {
-    STORE.lock().await.update(source, pid);
+/// Coalesce updates by PID kind without pushing each sample through the HSM queue.
+#[derive(Clone, Copy)]
+pub struct TelemetryUpdatePidSender {
+    source: Source,
+    store: &'static Mutex<CriticalSectionRawMutex, PidReports>,
+}
+
+pub fn update_pid_sender(source: Source) -> TelemetryUpdatePidSender {
+    TelemetryUpdatePidSender { source, store: &STORE }
+}
+
+impl TelemetryUpdatePidSender {
+    pub async fn send(&self, pid: Pid) {
+        self.store.lock().await.update(self.source, pid);
+    }
 }
 
 #[allow(dead_code)]

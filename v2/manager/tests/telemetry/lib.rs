@@ -13,10 +13,27 @@ use core::{
 
 use embassy_futures::block_on;
 use embassy_time::MockDriver;
+use strum::IntoEnumIterator;
 use types::VehicleSpeedPid;
 
 fn speed(value: u8) -> Pid {
     Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: value })
+}
+
+#[test]
+fn all_pid_kinds_fit_in_one_flush() {
+    let mut store = PidReports::new();
+    for pid in Pid::iter() {
+        store.update(Source::LocalCan, pid);
+    }
+
+    let out = Channel::<CriticalSectionRawMutex, TxFrame, 1>::new();
+    let mut pending = store.pending_reports();
+    for pid in Pid::iter() {
+        store.queue_next_frame(&mut pending, out.dyn_sender());
+        assert_eq!(out.try_receive().unwrap(), TxFrame::Obd2Pid(pid));
+    }
+    assert!(pending.is_empty());
 }
 
 #[test]
@@ -74,17 +91,21 @@ fn reporting_session() {
         assert!(task.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
     };
     let state = |state| EVENTS.try_send(TelemetryEvent::CarState(state)).unwrap();
-    let update = |value| block_on(update_pid(Source::Dashboard, speed(value)));
+    let dashboard = update_pid_sender(Source::Dashboard);
+    let local_can = update_pid_sender(Source::LocalCan);
 
     poll(0);
     poll(90_000);
+    // Both producers can update the store before the first car state arrives.
+    block_on(local_can.send(speed(10)));
+    assert!(!STORE.try_lock().unwrap().pending_reports().is_empty());
+    block_on(dashboard.send(speed(20)));
+    poll(15_000);
     assert!(OUT.is_empty());
     state(State::IgnitionOn);
     poll(0);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOn));
 
-    update(10);
-    update(20);
     for _ in 0..2 {
         block_on(record_error(PidError::BmsPid));
     }
@@ -113,14 +134,14 @@ fn reporting_session() {
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::Charging));
     poll(25);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::Obd2PidError(PidError::BmsPid));
-    update(30);
+    block_on(dashboard.send(speed(30)));
     poll(29_974);
     assert!(OUT.is_empty());
     poll(1);
     poll(0);
     // Keep the heartbeat queued while the PID becomes due.
     poll(25);
-    block_on(update_pid(Source::LocalCan, speed(40)));
+    block_on(local_can.send(speed(40)));
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::Charging));
     poll(0);
     assert!(matches!(
@@ -134,7 +155,7 @@ fn reporting_session() {
     state(State::CheckCharging);
     poll(0);
     // Leave the queue full while requesting a flush, then enter shutdown.
-    update(50);
+    block_on(dashboard.send(speed(50)));
     EVENTS.try_send(TelemetryEvent::SendNow).unwrap();
     poll(0);
     poll(50);

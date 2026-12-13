@@ -6,10 +6,12 @@ use core::{
 use embassy_sync::channel::DynamicSender;
 use embassy_time::Instant;
 use heapless::{Vec, index_set::FnvIndexSet};
+use strum::EnumCount;
 use types::{Pid, PidError, PidKind, TxFrame};
 
-// Room for all 13 PID kinds and 14 error kinds in types.
-const CAPACITY: usize = 16;
+// FnvIndexSet requires a power-of-two capacity.
+const PID_CAPACITY: usize = Pid::COUNT.next_power_of_two();
+const ERROR_CAPACITY: usize = PidError::COUNT.next_power_of_two();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -19,7 +21,9 @@ pub enum Source {
 
 pub struct PidReading {
     pub pid: Pid,
+    #[allow(dead_code, reason = "Retained for source tracking across Dashboard and local CAN updates")]
     pub source: Source,
+    #[allow(dead_code, reason = "Retained for freshness checks when reporting is connected")]
     pub observed_at: Instant,
     // A sample stays new until it is successfully queued for transmission.
     new: Cell<bool>,
@@ -40,7 +44,7 @@ impl PartialEq for PidReading {
 impl Eq for PidReading {}
 
 pub(super) struct PendingPidReports {
-    kinds: Vec<PidKind, CAPACITY>,
+    kinds: Vec<PidKind, { Pid::COUNT }>,
     errors_left: usize,
 }
 
@@ -51,8 +55,8 @@ impl PendingPidReports {
 }
 
 pub(super) struct PidReports {
-    readings: FnvIndexSet<PidReading, CAPACITY>,
-    errors: FnvIndexSet<PidError, CAPACITY>,
+    readings: FnvIndexSet<PidReading, PID_CAPACITY>,
+    errors: FnvIndexSet<PidError, ERROR_CAPACITY>,
 }
 
 impl PidReports {
@@ -74,7 +78,7 @@ impl PidReports {
     // Replacing a reading can move other entries. Freeze the kinds for this
     // interval and resolve each to its latest sample when space opens.
     pub(super) fn pending_reports(&self) -> PendingPidReports {
-        let mut kinds: Vec<_, CAPACITY> =
+        let mut kinds: Vec<_, { Pid::COUNT }> =
             self.readings.iter().filter(|r| r.new.get()).map(|r| PidKind::from(&r.pid)).collect();
         kinds.reverse();
         PendingPidReports { kinds, errors_left: self.errors.len() }

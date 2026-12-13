@@ -181,13 +181,16 @@ pub struct Obd2Context {
     obd2: Obd2,
 
     car_event_sender: CarSender,
+    telemetry_update_pid_sender: TelemetryUpdatePidSender,
 }
 
 impl Obd2Context {
     async fn read_pid<P: PidTrait + 'static>(&mut self) -> bool {
         match self.obd2.handle_type::<P>().await {
             Ok(Some(pid)) => {
-                self.car_event_sender.send(CarEvent::Obd2Pid(pid.into_event())).await.ok();
+                let pid = pid.into_event();
+                self.telemetry_update_pid_sender.send(pid.clone()).await;
+                self.car_event_sender.send(CarEvent::Obd2Pid(pid)).await.ok();
                 true
             }
             Ok(None) => true,
@@ -256,7 +259,11 @@ pub async fn run(mut obd2: Can) {
     Timer::after_millis(100).await;
 
     info!("obd2 task");
-    let ctx = Obd2Context { obd2: Obd2::new(obd2), car_event_sender: car_event_sender() };
+    let ctx = Obd2Context {
+        obd2: Obd2::new(obd2),
+        car_event_sender: car_event_sender(),
+        telemetry_update_pid_sender: telemetry_update_pid_sender(TelemetryPidSource::LocalCan),
+    };
     let mut machine = Obd2State::new(ctx, &EVENT_CHAN);
     machine.run().await.unwrap();
     // `into_context()` still works after Embassy run exits cleanly.

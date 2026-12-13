@@ -45,6 +45,7 @@ static RX_FRAME: ConstStaticCell<[u8; FRAME_BYTES]> = ConstStaticCell::new([0; F
 
 pub struct RpcContext {
     car_event_sender: CarSender,
+    telemetry_update_pid_sender: TelemetryUpdatePidSender,
 }
 
 // The dispatcher uses these macros in const expressions. Override defmt's
@@ -88,7 +89,7 @@ fn echo(_context: &mut RpcContext, _header: VarHeader, payload: EchoPayload) -> 
 }
 
 async fn dashboard_obd2_pid(context: &mut RpcContext, _header: VarHeader, pid: Pid, _tx: &RpcSender) {
-    //info!("Dashboard OBD2 PID: {:?}", pid);
+    context.telemetry_update_pid_sender.send(pid.clone()).await;
     if let Err(err) = context.car_event_sender.send(CarEvent::Obd2Pid(pid)).await {
         error!("error sending dashboard pid to car start: {}", defmt::Debug2Format(&err));
     }
@@ -105,7 +106,10 @@ async fn shutdown_ack(_context: &mut RpcContext, _header: VarHeader, id: Control
 pub fn init(uart: &DashboardUart, spawner: Spawner) -> (RpcServer, RpcSender) {
     let (uart_rx, uart_tx) = uart.take_halves();
     let (rx, tx) = WIRE.init(uart_rx, uart_tx).unwrap();
-    let rpc_context = RpcContext { car_event_sender: car_event_sender() };
+    let rpc_context = RpcContext {
+        car_event_sender: car_event_sender(),
+        telemetry_update_pid_sender: telemetry_update_pid_sender(TelemetryPidSource::Dashboard),
+    };
     let dispatcher = RpcDispatcher::new(rpc_context, spawner.into());
     let key_kind = dispatcher.min_key_len();
     let server: RpcServer = Server::new(tx, rx, RX_FRAME.take().as_mut_slice(), dispatcher, key_kind);

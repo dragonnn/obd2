@@ -20,7 +20,7 @@ use serde_encrypt::{
     EncryptedMessage, serialize::impls::PostcardSerializer, shared_key::SharedKey,
     traits::SerdeEncryptSharedKey,
 };
-use strum::{EnumDiscriminants, EnumIter};
+use strum::{EnumCount, EnumDiscriminants, EnumIter};
 
 pub static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 
@@ -286,7 +286,16 @@ impl OnBoardChargerPid {
 }
 
 #[derive(
-    Debug, Format, DebugFields, Clone, Deserialize, Serialize, Schema, EnumDiscriminants, EnumIter,
+    Debug,
+    Format,
+    DebugFields,
+    Clone,
+    Deserialize,
+    Serialize,
+    Schema,
+    EnumDiscriminants,
+    EnumIter,
+    EnumCount,
 )]
 #[strum_discriminants(name(PidKind))]
 #[strum_discriminants(derive(EnumIter))]
@@ -306,7 +315,7 @@ pub enum Pid {
     OnBoardChargerPid(OnBoardChargerPid),
 }
 
-#[derive(Debug, Format, Clone, PartialEq, Deserialize, Serialize, Hash, Eq)]
+#[derive(Debug, Format, Clone, PartialEq, Deserialize, Serialize, Hash, Eq, EnumCount)]
 pub enum PidError {
     BmsPid,
     IceTemperaturePid,
