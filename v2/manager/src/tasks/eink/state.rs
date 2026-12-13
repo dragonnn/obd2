@@ -105,10 +105,8 @@ impl EinkInitActions for EinkActionContext<'_> {
 
 impl EinkSleepActions for EinkActionContext<'_> {
     async fn on_enter(&mut self) {
-        let label = match crate::rtc::get_rtc_time_local() {
-            Some(time) => heapless::format!(8; "{:02}:{:02}:{:02}", time.hour(), time.minute(), time.second()).unwrap(),
-            None => heapless::String::<8>::try_from("--:--:--").unwrap(),
-        };
+        let time = crate::rtc::get_rtc_time_local();
+        let label = heapless::format!(8; "{:02}:{:02}:{:02}", time.hour(), time.minute(), time.second()).unwrap();
         // Rotate90 maps the bottom inset to native X. Keep the refresh byte-aligned.
         let panel_x = STATUS_MARGIN.next_multiple_of(8);
         let width = PROFONT_9_POINT.character_size.width * label.len() as u32;
@@ -117,7 +115,7 @@ impl EinkSleepActions for EinkActionContext<'_> {
             Rectangle::new(Point::new(STATUS_MARGIN as i32, row_top as i32), Size::new(width, STATUS_ROW_HEIGHT));
         self.eink.fill_solid(&region, BACKGROUND_COLOR).unwrap();
         let font = MonoTextStyle::new(&PROFONT_9_POINT, FOREGROUND_COLOR);
-        let bottom_left = region.top_left + Point::new(0, PROFONT_9_POINT.character_size.height as i32 - 1);
+        let bottom_left = region.top_left + Point::new(0, PROFONT_9_POINT.character_size.height as i32 + 5);
         Text::with_baseline(label.as_str(), bottom_left, font, Baseline::Bottom)
             .draw(&mut self.eink.clipped(&region))
             .unwrap();

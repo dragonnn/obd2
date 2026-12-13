@@ -59,8 +59,7 @@ impl Wdg {
 async fn main(spawner: Spawner) {
     let board::Board { pins, spi, can_listen, can_obd2, eink, dashboard_uart, ext_uart: _ext_uart, radio, rtc, wdt } =
         board::setup();
-    persist::init();
-    rtc::init(rtc);
+    rtc::init(rtc, persist::init());
     let (mut wdg0, mut wdg1) = Wdg::new(wdt).await;
 
     info!("Main loop");

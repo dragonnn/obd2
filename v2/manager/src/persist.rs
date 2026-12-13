@@ -1,29 +1,31 @@
-use core::cell::RefCell;
+pub struct Clock {
+    seconds: &'static mut [u8; 8],
+    offset_hours: &'static mut u8,
+}
 
-use embassy_sync::blocking_mutex::CriticalSectionMutex;
-
-static TIME: CriticalSectionMutex<RefCell<Option<&'static mut [u8; 8]>>> =
-    CriticalSectionMutex::new(RefCell::new(None));
-
-pub fn init() {
-    // persistent-buff owns the validity marker. Zero means no GNSS fix yet.
+pub fn init() -> Clock {
+    // A clean clock starts at midnight with zero local offset.
     let buf = persistent_buff::PersistentBuff::take_managed().unwrap().take_validate(|b| b.fill(0));
-    // Keep the timestamp at its original offset across firmware updates.
-    let time = (&mut buf[1..9]).try_into().unwrap();
-    TIME.lock(|slot| *slot.borrow_mut() = Some(time));
+    // Keep the UTC counter at its original offset across firmware updates.
+    let (seconds, rest) = buf[1..].split_at_mut(8);
+    Clock { seconds: seconds.try_into().unwrap(), offset_hours: &mut rest[0] }
 }
 
-pub fn restore_time() -> Option<u64> {
-    TIME.lock(|slot| {
-        let ts = u64::from_le_bytes(*slot.borrow().as_deref()?);
-        (ts != 0).then_some(ts)
-    })
-}
+impl Clock {
+    pub fn seconds(&self) -> u64 {
+        u64::from_le_bytes(*self.seconds)
+    }
 
-pub fn save_time(ts: u64) {
-    TIME.lock(|slot| {
-        if let Some(time) = slot.borrow_mut().as_deref_mut() {
-            *time = ts.to_le_bytes();
-        }
-    });
+    pub fn offset_hours(&self) -> u8 {
+        *self.offset_hours
+    }
+
+    pub fn set(&mut self, seconds: u64, offset_hours: u8) {
+        *self.seconds = seconds.to_le_bytes();
+        *self.offset_hours = offset_hours;
+    }
+
+    pub fn tick(&mut self) {
+        *self.seconds = (self.seconds() + 1).to_le_bytes();
+    }
 }
