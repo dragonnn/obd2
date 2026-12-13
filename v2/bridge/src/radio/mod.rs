@@ -1,3 +1,4 @@
+mod modem_tx;
 mod schedule;
 
 use ::radio::{
@@ -9,7 +10,8 @@ use embassy_nrf::{Peri, bind_interrupts, peripherals, rng};
 use embassy_time::{Duration, Instant, Timer};
 use types::{State, TxFrame, TxMessage};
 
-use crate::modem_uart::{UARTE_RECEIVE_CHANNEL, UARTE_SEND_CHANNEL};
+use crate::modem_uart::{RX_BUFFER_SIZE, UARTE_RECEIVE_CHANNEL, UARTE_SEND_CHANNEL};
+use modem_tx::ModemTx;
 use schedule::{Listen, Schedule};
 
 // Separate the probes over successive attempts if both radios start transmitting together.
@@ -29,6 +31,7 @@ pub(super) async fn run(
         radio: RadioDriver::bridge(peripheral, rng::Rng::new(random, Irqs)),
         schedule: Schedule::new(Instant::now()),
         logged_search_end: None,
+        pending_modem: None,
     }
     .run()
     .await;
@@ -38,6 +41,7 @@ struct ScheduledRadio {
     radio: RadioDriver<512>,
     schedule: Schedule,
     logged_search_end: Option<Instant>,
+    pending_modem: Option<ModemTx<RX_BUFFER_SIZE>>,
 }
 
 #[derive(Clone, Copy)]
@@ -76,11 +80,17 @@ impl ScheduledRadio {
                     slot.log(now);
                 }
                 self.log_search(now);
-                let end = match self.schedule.listen(now) {
-                    Listen::Until(end) => end,
-                    Listen::SleepUntil(_) => {
+                let retry_at = self.pending_modem.as_ref().map(|packet| packet.retry_at);
+                if retry_at.is_some_and(|at| now >= at) {
+                    self.transmit_modem().await;
+                    continue;
+                }
+                let end = match (self.schedule.listen(now), retry_at) {
+                    (Listen::Until(end), _) => end,
+                    (Listen::SleepUntil(start), Some(_)) => start,
+                    (Listen::SleepUntil(_), None) => {
                         if let Ok(bytes) = UARTE_RECEIVE_CHANNEL.try_receive() {
-                            self.transmit_modem(&bytes).await;
+                            self.pending_modem = Some(ModemTx::new(bytes));
                             continue;
                         }
                         break;
@@ -92,13 +102,17 @@ impl ScheduledRadio {
                     self.radio.send_reply(SyncReply::Probe, false).await;
                     continue;
                 }
-                match select3(
-                    self.radio.receive(),
-                    UARTE_RECEIVE_CHANNEL.receive(),
-                    Timer::at(end.min(probe)),
-                )
-                .await
-                {
+                // Keep receiving manager traffic during backoff. Leave later UART
+                // packets in the FIFO until this message succeeds or expires.
+                let next_modem = async {
+                    if retry_at.is_some() {
+                        core::future::pending().await
+                    } else {
+                        UARTE_RECEIVE_CHANNEL.receive().await
+                    }
+                };
+                let deadline = end.min(probe).min(retry_at.unwrap_or(Instant::MAX));
+                match select3(self.radio.receive(), next_modem, Timer::at(deadline)).await {
                     Either3::First(Ok(())) => {
                         if let Some(number) = self.receive_frame().await {
                             let (guard_start, next_guard) =
@@ -116,7 +130,7 @@ impl ScheduledRadio {
                         }
                     }
                     Either3::First(Err(error)) => warn!("Radio receive failed: {:?}", error),
-                    Either3::Second(bytes) => self.transmit_modem(&bytes).await,
+                    Either3::Second(bytes) => self.pending_modem = Some(ModemTx::new(bytes)),
                     Either3::Third(()) => {}
                 }
             }
@@ -165,7 +179,8 @@ impl ScheduledRadio {
                 pending: manager_pending,
             } => {
                 let slot = self.schedule.synchronize(received_at, beacon)?;
-                let bridge_pending = !UARTE_RECEIVE_CHANNEL.is_empty();
+                let bridge_pending =
+                    self.pending_modem.is_some() || !UARTE_RECEIVE_CHANNEL.is_empty();
                 if self.logged_search_end.take().is_some() {
                     info!("Leaving SYNC_SEARCH after manager beacon for slot {}", slot);
                 }
@@ -211,13 +226,26 @@ impl ScheduledRadio {
         None
     }
 
-    async fn transmit_modem(&mut self, bytes: &[u8]) {
-        if bytes.is_empty() {
+    async fn transmit_modem(&mut self) {
+        let Some(packet) = &mut self.pending_modem else {
+            return;
+        };
+        if packet.bytes.is_empty() {
+            self.pending_modem = None;
             return;
         }
-        if !self.radio.send_message(bytes).await {
-            warn!("Error sending modem packet");
+        // Restart at fragment zero because a sync reply during backoff can
+        // advance the bridge's sequence number between attempts.
+        let sent = self.radio.send_message(&packet.bytes).await;
+        let finished = Instant::now();
+        self.schedule.modem_sent(finished);
+        if !sent {
+            if packet.schedule_retry(finished) {
+                warn!("Retrying modem packet, attempt {}", packet.attempt());
+                return;
+            }
+            warn!("Dropping modem packet after {} attempts", packet.attempt());
         }
-        self.schedule.modem_sent(Instant::now());
+        self.pending_modem = None;
     }
 }

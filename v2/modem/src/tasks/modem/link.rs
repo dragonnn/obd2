@@ -295,7 +295,8 @@ impl TxMessageSend for OwnedUdpSendSocket {
         }
 
         if message.needs_ack() {
-            rx.clear();
+            // Drain only the UDP subscriber. clear() also drops ACKs waiting for UART.
+            while rx.try_next_message_pure().is_some() {}
         }
         let ack_wait = Instant::now();
         loop {

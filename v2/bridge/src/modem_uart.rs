@@ -17,8 +17,8 @@ bind_interrupts!(struct UartIrqs {
     UARTE0 => uarte::InterruptHandler<peripherals::UARTE0>;
 });
 
-const RX_BUFFER_SIZE: usize = 1024;
-const WAKE_DELAY: Duration = Duration::from_millis(2);
+pub(super) const RX_BUFFER_SIZE: usize = 1024;
+const WAKE_DELAY: Duration = Duration::from_millis(3);
 
 pub(super) static UARTE_SEND_CHANNEL: Channel<
     CriticalSectionRawMutex,

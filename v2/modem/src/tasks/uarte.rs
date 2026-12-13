@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use defmt::*;
 use embassy_executor::Spawner;
-use embassy_futures::select::{select3, Either3::*};
+use embassy_futures::select::{Either3::*, select3};
 use embassy_nrf::{
     gpio::{Input, Output},
     peripherals::SERIAL1,
@@ -14,9 +14,12 @@ use embassy_sync::{
     pubsub::{DynPublisher, DynSubscriber, PubSubChannel},
     signal::Signal,
 };
-use embassy_time::{with_timeout, Duration, Instant};
-use serde_encrypt::{shared_key::SharedKey, traits::SerdeEncryptSharedKey as _, EncryptedMessage};
+use embassy_time::{Duration, Instant, with_timeout};
+use serde_encrypt::{EncryptedMessage, shared_key::SharedKey, traits::SerdeEncryptSharedKey as _};
 use types::{MessageId, Modem, RxFrame::TxFrameAck};
+
+const TX_WAKE_DELAY: Duration = Duration::from_millis(3);
+const TX_INTER_FRAME_DELAY: Duration = Duration::from_millis(3);
 
 static STATE_CHANNEL: PubSubChannel<CriticalSectionRawMutex, types::State, 16, 8, 2> = PubSubChannel::new();
 static PID_CHANNEL: PubSubChannel<CriticalSectionRawMutex, types::Pid, 16, 8, 1> = PubSubChannel::new();
@@ -65,11 +68,11 @@ async fn send_task(mut send: BoardUarteTx, mut uarte_send: Output<'static>) {
         if send_msg {
             if let Ok(encrypted_message) = msg.to_vec_encrypted() {
                 uarte_send.set_high();
-                embassy_time::Timer::after(Duration::from_millis(10)).await;
+                embassy_time::Timer::after(TX_WAKE_DELAY).await;
                 send.write(&encrypted_message).await.unwrap();
                 UARTE_TX_SIGNAL.signal(());
                 uarte_send.set_low();
-                embassy_time::Timer::after(Duration::from_millis(10)).await;
+                embassy_time::Timer::after(TX_INTER_FRAME_DELAY).await;
             }
         }
     }

@@ -1,14 +1,35 @@
 #[allow(dead_code)]
 #[path = "../../src/tasks/radio/bridge_sync.rs"]
 mod bridge_sync;
+#[path = "../../../bridge/src/radio/modem_tx.rs"]
+mod modem_tx;
 #[allow(dead_code)]
 #[path = "../../../bridge/src/radio/schedule.rs"]
 mod schedule;
 
 use bridge_sync::{BridgeSync, RadioState};
 use embassy_time::{Duration, Instant};
+use modem_tx::ModemTx;
 use radio::{SLOT_LENGTH, SLOT_PERIOD, SYNC_GUARD, SearchEvent, SyncBeacon};
 use schedule::{Listen, Schedule};
+
+#[test]
+fn bridge_retains_the_whole_modem_packet_for_two_retries() {
+    let bytes = [0x5a; 237]; // spans multiple radio fragments
+    let mut packet = ModemTx::<1024>::new(heapless::Vec::from_slice(&bytes).unwrap());
+    let mut now = Instant::from_secs(30);
+    assert!(packet.retry_at <= now);
+    assert_eq!(packet.attempt(), 1);
+    for (attempt, delay_ms) in [(2, 5), (3, 10)] {
+        assert!(packet.schedule_retry(now));
+        assert_eq!(packet.attempt(), attempt);
+        assert_eq!(packet.retry_at, now + Duration::from_millis(delay_ms));
+        assert_eq!(packet.bytes.as_slice(), bytes);
+        now = packet.retry_at + Duration::from_millis(3);
+    }
+    assert!(!packet.schedule_retry(now));
+    assert!(ModemTx::<1024>::new(heapless::Vec::new()).retry_at <= now);
+}
 
 #[test]
 fn both_peers_tolerate_one_miss_and_reset_on_success() {
