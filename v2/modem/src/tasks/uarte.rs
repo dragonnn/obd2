@@ -1,5 +1,3 @@
-use alloc::vec::Vec;
-
 use defmt::*;
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either3::*, select3};
@@ -90,22 +88,24 @@ async fn receive_task(mut receive: BoardUarteRx, mut uarte_receive: Input<'stati
 
     let mut buffer = [0u8; 1024];
     loop {
-        let mut vec_buffer = Vec::with_capacity(1024);
-        let mut do_uarte_reset = false;
-        match select3(uarte_receive.wait_for_high(), embassy_time::Timer::after_secs(60), UARTE_RESET.wait()).await {
-            First(_) => {}
+        // A read started without a wake can block reset handling until the next burst.
+        let timeout = embassy_time::Timer::after_secs(60);
+        let reset_requested = match select3(uarte_receive.wait_for_high(), timeout, UARTE_RESET.wait()).await {
+            First(_) => false,
             Second(_) => {
                 let battery_state = crate::tasks::battery::State::get().await;
-                if battery_state.charging {
-                    do_uarte_reset = true;
-                } else if last_communication.elapsed().as_secs() > 15 * 60 {
-                    do_uarte_reset = true;
+                if !battery_state.charging && last_communication.elapsed().as_secs() <= 15 * 60 {
+                    continue;
                 }
+                true
             }
-            Third(_) => do_uarte_reset = true,
-        }
+            Third(_) => true,
+        };
 
-        if do_uarte_reset && last_reset.elapsed().as_secs() > 60 {
+        if reset_requested {
+            if last_reset.elapsed().as_secs() <= 60 {
+                continue;
+            }
             error!("uarte_receive wait_for_high reset");
             uarte_reset.set_low();
             embassy_time::Timer::after(Duration::from_millis(10)).await;
@@ -116,9 +116,7 @@ async fn receive_task(mut receive: BoardUarteRx, mut uarte_receive: Input<'stati
             if let Ok(result) = result {
                 UARTE_RX_SIGNAL.signal(());
                 if result > 0 {
-                    vec_buffer.extend_from_slice(&buffer[..result]);
-
-                    match types::TxMessage::from_bytes_encrypted(&vec_buffer) {
+                    match types::TxMessage::from_bytes_encrypted(&buffer[..result]) {
                         Ok(msg) => {
                             last_communication = Instant::now();
                             LAST_RECEIVED.lock().await.replace(last_communication);

@@ -12,7 +12,7 @@ use super::{TRAFFIC_LISTEN, acks};
 pub(super) const MAX_PENDING: usize = 8;
 const MAX_ATTEMPTS: u8 = 5;
 const LOCAL_TIMEOUT: Duration = Duration::from_millis(500);
-const REMOTE_TIMEOUT: Duration = Duration::from_secs(15);
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(35);
 // The bridge reassembles messages in a 512-byte buffer before forwarding to the modem.
 type Payload = heapless::Vec<u8, 512>;
 

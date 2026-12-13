@@ -58,6 +58,7 @@ pub struct TelemetryContext {
 
 struct Flush {
     pending: PendingPidReports,
+    started_at: Instant,
     next_frame: Instant,
 }
 
@@ -140,6 +141,7 @@ impl TelemetryActions for TelemetryActionContext<'_> {
         } else if let Some(flush) = &mut self.flush {
             STORE.lock().await.queue_next_frame(&mut flush.pending, output.into());
             if flush.pending.is_empty() {
+                info!("telemetry flush queued in {} ms", flush.started_at.elapsed().as_millis());
                 self.flush = None;
             } else {
                 flush.next_frame = Instant::now() + FRAME_GAP;
@@ -160,10 +162,12 @@ impl TelemetryContext {
     }
 
     async fn refresh_flush(&mut self) {
+        let started_at = self.flush.as_ref().map_or_else(Instant::now, |flush| flush.started_at);
         // Already queued readings are marked clean. Include any new kinds that
         // arrived while the previous flush was waiting for radio queue space.
         let pending = STORE.lock().await.pending_reports();
-        self.flush = (!pending.is_empty()).then(|| Flush { pending, next_frame: Instant::now() + FRAME_GAP });
+        self.flush =
+            (!pending.is_empty()).then(|| Flush { pending, started_at, next_frame: Instant::now() + FRAME_GAP });
     }
 }
 

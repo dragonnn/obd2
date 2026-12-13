@@ -177,7 +177,7 @@ pub async fn send_task(spawner: Spawner) {
                 }
             }
             Second(_) => {
-                error!("tx_channel_sub timeout");
+                info!("disconnecting after shutdown or inactivity");
                 if let Some(socket) = &mut socket {
                     let state = current_state().await;
                     socket.tx_frame_send(&TxFrame::State(state).into(), ip, port, &mut rx_channel_sub).await.ok();
@@ -201,7 +201,6 @@ pub async fn send_task(spawner: Spawner) {
                         )
                         .await
                         .ok();
-                    crate::tasks::uarte::reset();
                 }
                 if let Some(socket) = socket.take() {
                     embassy_time::Timer::after(Duration::from_secs(1)).await;
@@ -216,7 +215,6 @@ pub async fn send_task(spawner: Spawner) {
                     CONNECTED.store(false, Ordering::Relaxed);
                     DISCONNECT_SIGNAL.signal(());
                     timeout_ticker = None;
-                    crate::tasks::uarte::reset();
                 }
             }
             Third(_) => {
