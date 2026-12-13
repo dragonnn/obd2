@@ -1,0 +1,21 @@
+[package]
+name = "telemetry-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "lib.rs"
+doctest = false
+
+[dev-dependencies]
+critical-section = { version = "1", features = ["std"] }
+embassy-executor = { version = "0.10", features = ["platform-std", "executor-thread"] }
+embassy-futures = "0.1.2"
+embassy-sync = "0.8"
+embassy-time = { version = "0.5.2", features = ["mock-driver", "generic-queue-8"] }
+heapless = "0.9.4"
+hsmc = { path = "../../../crates/hsmc/hsmc", features = ["embassy"] }
+types = { path = "../../../crates/types", default-features = false, features = ["std", "id_obd2dashboard"] }

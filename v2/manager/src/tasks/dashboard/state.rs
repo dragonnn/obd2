@@ -135,8 +135,7 @@ statechart! {
         state AwaitPowerRequest {
             entry: report_state;
             on(PowerOn) => PowerOn;
-            on(PowerOff) => initialize_power_off;
-            on(PowerOff) => ReadyToPowerOn;
+            on(PowerOff) => initialize_power_off, ReadyToPowerOn;
         }
 
         state PowerOff {

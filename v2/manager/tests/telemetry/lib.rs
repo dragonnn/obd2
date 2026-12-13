@@ -1,0 +1,155 @@
+#![cfg(test)]
+
+macro_rules! info {
+    ($($args:tt)*) => {};
+}
+
+include!("../../src/tasks/telemetry/mod.rs");
+
+use core::{
+    pin::pin,
+    task::{Context, Waker},
+};
+
+use embassy_futures::block_on;
+use embassy_time::MockDriver;
+use types::VehicleSpeedPid;
+
+fn speed(value: u8) -> Pid {
+    Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: value })
+}
+
+#[test]
+fn pending_reports_follow_pid_kinds_across_replacements() {
+    let mut store = PidReports::new();
+    let out = Channel::<CriticalSectionRawMutex, TxFrame, 1>::new();
+    store.update(Source::Dashboard, speed(10));
+    store.update(Source::Dashboard, Pid::OnBoardChargerPid(Default::default()));
+    store.record_error(PidError::BmsPid);
+    store.record_error(PidError::AcPid);
+    let mut pending = store.pending_reports();
+
+    // Replacing the first reading moves the charger into its previous slot.
+    store.update(Source::LocalCan, speed(20));
+    store.queue_next_frame(&mut pending, out.dyn_sender());
+    assert!(matches!(
+        out.try_receive().unwrap(),
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 20 }))
+    ));
+    store.update(Source::Dashboard, speed(30));
+    store.queue_next_frame(&mut pending, out.dyn_sender());
+    assert!(matches!(out.try_receive().unwrap(), TxFrame::Obd2Pid(Pid::OnBoardChargerPid(_))));
+
+    // A new error must wait for the next flush even as the earlier errors leave.
+    store.record_error(PidError::IcuPid);
+    for error in [PidError::BmsPid, PidError::AcPid] {
+        store.queue_next_frame(&mut pending, out.dyn_sender());
+        assert_eq!(out.try_receive().unwrap(), TxFrame::Obd2PidError(error));
+    }
+    assert!(pending.is_empty());
+    let mut next = store.pending_reports();
+    store.queue_next_frame(&mut next, out.dyn_sender());
+    assert!(matches!(
+        out.try_receive().unwrap(),
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 30 }))
+    ));
+    store.queue_next_frame(&mut next, out.dyn_sender());
+    assert_eq!(out.try_receive().unwrap(), TxFrame::Obd2PidError(PidError::IcuPid));
+    assert!(next.is_empty());
+    assert!(store.pending_reports().is_empty());
+}
+
+// Exercise the firmware run loop, including cancellation of its during activity.
+// One session owns the static event queue, store and mock clock.
+#[test]
+fn reporting_session() {
+    let clock = MockDriver::get();
+    clock.reset();
+    static OUT: Channel<CriticalSectionRawMutex, TxFrame, 1> = Channel::new();
+    let context = TelemetryContext { output: Some(OUT.dyn_sender()), ..Default::default() };
+    let mut machine = Telemetry::new(context, &EVENTS);
+    let mut task = pin!(machine.run());
+    let mut poll = |ms| {
+        clock.advance(TimeDuration::from_millis(ms));
+        assert!(task.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+    };
+    let state = |state| EVENTS.try_send(TelemetryEvent::CarState(state)).unwrap();
+    let update = |value| block_on(update_pid(Source::Dashboard, speed(value)));
+
+    poll(0);
+    poll(90_000);
+    assert!(OUT.is_empty());
+    state(State::IgnitionOn);
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOn));
+
+    update(10);
+    update(20);
+    for _ in 0..2 {
+        block_on(record_error(PidError::BmsPid));
+    }
+    poll(14_999);
+    assert!(OUT.is_empty());
+    poll(1);
+    poll(25);
+    // Compare the payload explicitly. Pid::eq ignores it.
+    assert!(matches!(
+        OUT.try_receive().unwrap(),
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 20 }))
+    ));
+    poll(24);
+    assert!(OUT.is_empty());
+    poll(1);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::Obd2PidError(PidError::BmsPid));
+    block_on(record_error(PidError::BmsPid));
+    poll(25);
+    assert!(OUT.is_empty());
+    poll(14_925);
+    assert!(OUT.is_empty());
+
+    // Switch at t=30s. The heartbeat and charging flush are both due at t=60s.
+    state(State::Charging);
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::Charging));
+    poll(25);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::Obd2PidError(PidError::BmsPid));
+    update(30);
+    poll(29_974);
+    assert!(OUT.is_empty());
+    poll(1);
+    poll(0);
+    // Keep the heartbeat queued while the PID becomes due.
+    poll(25);
+    block_on(update_pid(Source::LocalCan, speed(40)));
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::Charging));
+    poll(0);
+    assert!(matches!(
+        OUT.try_receive().unwrap(),
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 40 }))
+    ));
+
+    state(State::IgnitionOff);
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOff));
+    state(State::CheckCharging);
+    poll(0);
+    // Leave the queue full while requesting a flush, then enter shutdown.
+    update(50);
+    EVENTS.try_send(TelemetryEvent::SendNow).unwrap();
+    poll(0);
+    poll(50);
+    let shutdown = State::Shutdown(core::time::Duration::from_secs(300));
+    state(shutdown.clone());
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::CheckCharging));
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(shutdown));
+    poll(120_000);
+    assert!(OUT.is_empty());
+    state(State::IgnitionOn);
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOn));
+    poll(15_000);
+    poll(25);
+    assert!(OUT.is_empty());
+}
