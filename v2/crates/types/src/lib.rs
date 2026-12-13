@@ -294,6 +294,7 @@ impl OnBoardChargerPid {
     Serialize,
     Schema,
     EnumDiscriminants,
+    strum::IntoStaticStr,
     EnumIter,
     EnumCount,
 )]
@@ -347,7 +348,7 @@ impl PartialEq for Pid {
 
 impl Eq for Pid {}
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize)]
+#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, strum::IntoStaticStr)]
 pub enum TxFrame {
     Obd2Pid(Pid),
     Obd2PidError(PidError),
@@ -377,7 +378,7 @@ impl Into<TxMessage> for TxFrame {
 #[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize)]
 pub enum Error {}
 
-#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize)]
+#[derive(Debug, Format, PartialEq, Clone, Deserialize, Serialize, strum::IntoStaticStr)]
 pub enum State {
     IgnitionOff,
     IgnitionOn,

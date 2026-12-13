@@ -1,6 +1,7 @@
 #![cfg(test)]
+static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 macro_rules! info {
-    ($($args:tt)*) => {};
+    ($($args:tt)*) => { crate::LOG.lock().unwrap().push(format!($($args)*)) };
 }
 macro_rules! warn {
     ($fmt:literal, defmt::Debug2Format(&$error:ident)) => { eprintln!($fmt, $error) };
@@ -50,9 +51,9 @@ fn delivery_session() {
     acks::record(decode(&remote).id);
     let mut traffic_until = Instant::now();
     remote.sent(&mut traffic_until);
-    assert_eq!(traffic_until, Instant::now() + Duration::from_secs(25));
+    assert_eq!(traffic_until, Instant::now() + Duration::from_secs(45));
     local.sent(&mut traffic_until);
-    assert_eq!(traffic_until, Instant::now() + Duration::from_secs(25));
+    assert_eq!(traffic_until, Instant::now() + Duration::from_secs(45));
     poll();
     clock.advance(Duration::from_millis(499));
     acks::record(MessageId::Modem(*decode(&local).id));
@@ -66,8 +67,9 @@ fn delivery_session() {
     acks::record(decode(&local).id);
     assert!(retry.cancel_if_acked());
     poll();
+    assert!(LOG.lock().unwrap().last().unwrap().ends_with("attempts=1 last=500 ms total=500 ms"));
 
-    clock.advance(Duration::from_millis(14499));
+    clock.advance(Duration::from_millis(34499));
     poll();
     assert!(TX_PACKETS.is_empty());
     clock.advance(Duration::from_millis(1));
@@ -77,9 +79,9 @@ fn delivery_session() {
         assert_eq!(retry.bytes, remote.bytes);
         assert!(!retry.cancel_if_acked());
         retry.sent(&mut traffic_until);
-        assert_eq!(traffic_until, Instant::now() + Duration::from_secs(25));
+        assert_eq!(traffic_until, Instant::now() + Duration::from_secs(45));
         poll();
-        clock.advance(Duration::from_secs(15));
+        clock.advance(Duration::from_secs(35));
     }
     poll();
     assert!(TX_PACKETS.is_empty());
@@ -111,7 +113,7 @@ fn delivery_session() {
         acks::record(decode(&attempts[index]).id);
     }
     poll();
-    clock.advance(Duration::from_secs(15));
+    clock.advance(Duration::from_secs(35));
     poll();
     let last = TX_PACKETS.try_receive().unwrap();
     assert_eq!(last.bytes, attempts[3].bytes);
@@ -127,9 +129,43 @@ fn delivery_session() {
     for i in 0..33 {
         acks::record(MessageId::Modem(i));
     }
-    assert!(!acks::contains(MessageId::Modem(0)));
-    assert!(acks::contains(MessageId::Modem(1)));
-    assert!(acks::contains(MessageId::Modem(32)));
+    assert!(acks::received_at(MessageId::Modem(0)).is_none());
+    assert!(acks::received_at(MessageId::Modem(1)).is_some());
+    assert!(acks::received_at(MessageId::Modem(32)).is_some());
+
+    // A queued PID must leave the receiver available for the state ACK during the gap.
+    sender().try_send(TxFrame::State(State::Shutdown(core::time::Duration::from_secs(300)))).unwrap();
+    sender().try_send(TxFrame::Obd2Pid(types::Pid::IcuPid(Default::default()))).unwrap();
+    poll();
+    let state = TX_PACKETS.try_receive().unwrap();
+    let next = state.sent(&mut traffic_until);
+    let mut ready = pin!(delivery::wait_for_data(next, false));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(ready.as_mut().poll(&mut cx).is_pending());
+    clock.advance(Duration::from_millis(12));
+    acks::record(decode(&state).id);
+    clock.advance(Duration::from_millis(27));
+    acks::record(decode(&state).id);
+    poll();
+    assert!(LOG.lock().unwrap().last().unwrap().ends_with("kind=Shutdown attempts=1 last=12 ms total=12 ms"));
+    assert!(ready.as_mut().poll(&mut cx).is_pending());
+    clock.advance(Duration::from_millis(1));
+    assert!(ready.as_mut().poll(&mut cx).is_ready());
+    let pid = TX_PACKETS.try_receive().unwrap();
+    pid.sent(&mut traffic_until);
+    poll();
+    assert!(LOG.lock().unwrap().last().unwrap().ends_with("kind=IcuPid remote=false attempt=1"));
+
+    clock.advance(Duration::from_millis(500));
+    poll();
+    let retry = TX_PACKETS.try_receive().unwrap();
+    assert_eq!(retry.bytes, pid.bytes);
+    let next = retry.sent(&mut traffic_until);
+    assert_eq!(next, Instant::now() + Duration::from_millis(40));
+    clock.advance(Duration::from_millis(17));
+    acks::record(decode(&pid).id);
+    poll();
+    assert!(LOG.lock().unwrap().last().unwrap().ends_with("kind=IcuPid attempts=2 last=17 ms total=517 ms"));
 }
 
 mod sync_tests;

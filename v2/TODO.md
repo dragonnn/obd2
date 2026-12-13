@@ -4,10 +4,10 @@
 
 - [ ] Recalculate the listening deadline when ACKs arrive. Preserve the deadlines
   for outstanding messages and the normal traffic and sync windows. Currently,
-  [radio delivery](manager/src/tasks/radio/delivery.rs#L51) keeps the radio awake
+  [radio delivery](manager/src/tasks/radio/delivery.rs#L71) keeps the radio awake
   for 35 seconds plus 10 seconds of traffic listening even after an immediate remote ACK.
-- [ ] Test early ACKs and overlapping local and remote ACKs. Update the
-  [delivery test](manager/tests/radio-delivery/lib.rs) for the 35-second remote timeout.
+- [ ] Test the shortened listening window with early ACKs and overlapping local
+  and remote ACKs in the [delivery test](manager/tests/radio-delivery/lib.rs).
 
 ## Acknowledge incoming radio messages
 

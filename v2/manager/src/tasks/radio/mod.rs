@@ -103,7 +103,7 @@ impl ScheduledRadio {
         let mut traffic_until = epoch;
         let mut send_until = epoch;
         let mut next_probe = epoch;
-        let mut retry_send_at = epoch;
+        let mut next_data_at = epoch;
         let mut active_since = epoch;
         let mut confirmed_slot: Option<ConfirmedSlot> = None;
 
@@ -183,14 +183,14 @@ impl ScheduledRadio {
             }
 
             let can_send = now < send_until;
-            if can_send && now >= retry_send_at && self.outgoing_pending() {
-                let sent = self.send_queued_packet(&mut traffic_until).await;
+            if can_send && now >= next_data_at && self.outgoing_pending() {
+                let sent = self.send_queued_packet(&mut traffic_until, &mut next_data_at).await;
                 let finished = Instant::now();
                 if sent {
                     send_until = finished + TRAFFIC_LISTEN;
                     traffic_until = traffic_until.max(send_until);
                 } else {
-                    retry_send_at = finished + SEND_RETRY_DELAY;
+                    next_data_at = finished + SEND_RETRY_DELAY;
                 }
                 continue;
             }
@@ -207,16 +207,12 @@ impl ScheduledRadio {
             }
             if can_send {
                 deadline = deadline.min(send_until);
-                if now < retry_send_at {
-                    deadline = deadline.min(retry_send_at);
-                }
             }
             let outgoing = async {
-                if can_send && now >= retry_send_at {
-                    TX_PACKETS.ready_to_receive().await;
-                } else {
+                if !can_send {
                     core::future::pending::<()>().await;
                 }
+                delivery::wait_for_data(next_data_at, self.pending_message.is_some()).await;
             };
             match select4(self.radio.receive(), KEEP_ON.wait(), outgoing, Timer::at(deadline)).await {
                 Either4::First(Ok(())) => match self.radio.decode() {
@@ -234,7 +230,7 @@ impl ScheduledRadio {
                             traffic_until = traffic_until.max(send_until);
                             if pending {
                                 // Let the bridge start its queued transmission first.
-                                retry_send_at = confirmed_at + SEND_RETRY_DELAY;
+                                next_data_at = next_data_at.max(confirmed_at + SEND_RETRY_DELAY);
                             }
                         }
                         if pending {
@@ -288,7 +284,7 @@ impl ScheduledRadio {
         self.pending_message.is_some() || !TX_PACKETS.is_empty()
     }
 
-    async fn send_queued_packet(&mut self, traffic_until: &mut Instant) -> bool {
+    async fn send_queued_packet(&mut self, traffic_until: &mut Instant, next_data_at: &mut Instant) -> bool {
         if self.pending_message.is_none() {
             self.pending_message = TX_PACKETS
                 .try_receive()
@@ -306,7 +302,7 @@ impl ScheduledRadio {
             return false;
         };
         if done {
-            message.attempt.sent(traffic_until);
+            *next_data_at = message.attempt.sent(traffic_until);
             self.pending_message = None;
         }
         true
