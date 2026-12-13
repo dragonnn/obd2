@@ -1,16 +1,14 @@
 // PID collection runs even while the reporting state machine is idle.
 use core::future::{pending, poll_fn};
 
-use embassy_sync::{
-    blocking_mutex::raw::CriticalSectionRawMutex,
-    channel::{Channel, DynamicSender},
-    mutex::Mutex,
-};
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, mutex::Mutex};
 use embassy_time::{Duration as TimeDuration, Instant, Timer};
 use hsmc::{Duration, statechart};
 pub use store::Source;
 use store::{PendingPidReports, PidReports};
 use types::{Pid, PidError, State, TxFrame};
+
+use crate::prelude::{RadioSender, radio_event_sender};
 
 pub mod store;
 
@@ -45,16 +43,14 @@ pub async fn record_error(error: PidError) {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // No car-state or manual flush producer in the draft.
 pub enum TelemetryEvent {
     CarState(State),
     SendNow,
     RadioQueueReady,
 }
 
-#[derive(Default)]
 pub struct TelemetryContext {
-    output: Option<DynamicSender<'static, TxFrame>>,
+    radio_event_sender: RadioSender,
     state: Option<State>,
     state_pending: bool,
     flush: Option<Flush>,
@@ -71,7 +67,7 @@ statechart! {
         events: TelemetryEvent;
         default(Idle);
 
-        during: wait_for_radio_queue(output, state_pending, flush);
+        during: wait_for_radio_queue(radio_event_sender, state_pending, flush);
         on(RadioQueueReady) => queue_next_frame;
 
         on(CarState(State::IgnitionOn))    => set_pending_state, Driving;
@@ -102,43 +98,47 @@ statechart! {
         }
 
         state Shutdown {
-            entry: stop_reporting;
+            entry: final_flush;
         }
     }
 }
 
 // Wait outside the actions so a new car state can preempt a paced or blocked flush.
 async fn wait_for_radio_queue(
-    output: &mut Option<DynamicSender<'static, TxFrame>>,
+    radio_event_sender: &mut RadioSender,
     state_pending: &mut bool,
     flush: &mut Option<Flush>,
 ) -> TelemetryEvent {
-    let Some(output) = output else { return pending().await };
     if !*state_pending {
         let Some(flush) = flush else { return pending().await };
         if flush.next_frame > Instant::now() {
             Timer::at(flush.next_frame).await;
         }
     }
-    poll_fn(|cx| output.poll_ready_to_send(cx)).await;
+    poll_fn(|cx| radio_event_sender.poll_ready_to_send(cx)).await;
     TelemetryEvent::RadioQueueReady
 }
 
 impl TelemetryActions for TelemetryActionContext<'_> {
     async fn set_pending_state(&mut self) {
         let Some(TelemetryEvent::CarState(state)) = self.triggering_event() else { unreachable!() };
+        let changed = self.state.as_ref() != Some(state);
         self.state = Some(state.clone());
         self.state_pending = true;
+        // The event runs after the transition, including changes within Parked.
+        if changed && !matches!(state, State::Shutdown(_)) {
+            self.emit(TelemetryEvent::SendNow).unwrap();
+        }
     }
 
     async fn queue_next_frame(&mut self) {
-        let Some(output) = self.output else { return };
+        let output = self.radio_event_sender;
         if self.state_pending {
             if let Some(state) = &self.state {
                 self.state_pending = output.try_send(TxFrame::State(state.clone())).is_err();
             }
         } else if let Some(flush) = &mut self.flush {
-            STORE.lock().await.queue_next_frame(&mut flush.pending, output);
+            STORE.lock().await.queue_next_frame(&mut flush.pending, output.into());
             if flush.pending.is_empty() {
                 self.flush = None;
             } else {
@@ -149,15 +149,21 @@ impl TelemetryActions for TelemetryActionContext<'_> {
 }
 
 impl TelemetryContext {
+    fn new(radio_event_sender: RadioSender) -> Self {
+        Self { radio_event_sender, state: None, state_pending: false, flush: None }
+    }
+
     async fn start_flush(&mut self) {
-        if self.flush.is_some() {
-            return;
+        if self.flush.is_none() {
+            self.refresh_flush().await;
         }
+    }
+
+    async fn refresh_flush(&mut self) {
+        // Already queued readings are marked clean. Include any new kinds that
+        // arrived while the previous flush was waiting for radio queue space.
         let pending = STORE.lock().await.pending_reports();
-        if !pending.is_empty() {
-            // Leave the first slot for a state heartbeat due on the same tick.
-            self.flush = Some(Flush { pending, next_frame: Instant::now() + FRAME_GAP });
-        }
+        self.flush = (!pending.is_empty()).then(|| Flush { pending, next_frame: Instant::now() + FRAME_GAP });
     }
 }
 
@@ -173,7 +179,7 @@ impl TelemetryReportingActions for TelemetryActionContext<'_> {
     }
 
     async fn flush(&mut self) {
-        self.start_flush().await;
+        self.refresh_flush().await;
     }
 }
 
@@ -196,21 +202,19 @@ impl TelemetryParkedActions for TelemetryActionContext<'_> {
 }
 
 impl TelemetryShutdownActions for TelemetryActionContext<'_> {
-    async fn stop_reporting(&mut self) {
-        self.flush = None;
-        *STORE.lock().await = PidReports::new();
+    async fn final_flush(&mut self) {
+        self.refresh_flush().await;
     }
 }
 
 static EVENTS: Channel<CriticalSectionRawMutex, TelemetryEvent, 8> = Channel::new();
 
-#[allow(dead_code)]
 pub fn sender() -> TelemetrySender {
     TelemetrySender::from_channel(&EVENTS)
 }
 
 #[embassy_executor::task]
 pub async fn run() {
-    let mut machine = Telemetry::new(TelemetryContext::default(), &EVENTS);
+    let mut machine = Telemetry::new(TelemetryContext::new(radio_event_sender()), &EVENTS);
     machine.run().await.unwrap();
 }

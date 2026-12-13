@@ -6,6 +6,17 @@ macro_rules! info {
 
 include!("../../src/tasks/telemetry/mod.rs");
 
+mod prelude {
+    use super::{Channel, CriticalSectionRawMutex, TxFrame};
+
+    pub type RadioSender = embassy_sync::channel::Sender<'static, CriticalSectionRawMutex, TxFrame, 1>;
+    pub static OUT: Channel<CriticalSectionRawMutex, TxFrame, 1> = Channel::new();
+
+    pub fn radio_event_sender() -> RadioSender {
+        OUT.sender()
+    }
+}
+
 use core::{
     pin::pin,
     task::{Context, Waker},
@@ -13,6 +24,7 @@ use core::{
 
 use embassy_futures::block_on;
 use embassy_time::MockDriver;
+use prelude::OUT;
 use strum::IntoEnumIterator;
 use types::VehicleSpeedPid;
 
@@ -82,15 +94,15 @@ fn pending_reports_follow_pid_kinds_across_replacements() {
 fn reporting_session() {
     let clock = MockDriver::get();
     clock.reset();
-    static OUT: Channel<CriticalSectionRawMutex, TxFrame, 1> = Channel::new();
-    let context = TelemetryContext { output: Some(OUT.dyn_sender()), ..Default::default() };
+    let context = TelemetryContext::new(radio_event_sender());
     let mut machine = Telemetry::new(context, &EVENTS);
     let mut task = pin!(machine.run());
     let mut poll = |ms| {
         clock.advance(TimeDuration::from_millis(ms));
         assert!(task.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
     };
-    let state = |state| EVENTS.try_send(TelemetryEvent::CarState(state)).unwrap();
+    let telemetry = sender();
+    let state = |state| block_on(telemetry.send(TelemetryEvent::CarState(state))).unwrap();
     let dashboard = update_pid_sender(Source::Dashboard);
     let local_can = update_pid_sender(Source::LocalCan);
 
@@ -106,17 +118,27 @@ fn reporting_session() {
     poll(0);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOn));
 
+    // State entry requests the pending readings without waiting for the periodic timer.
+    poll(24);
+    assert!(OUT.is_empty());
+    poll(1);
+    assert!(matches!(
+        OUT.try_receive().unwrap(),
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 20 }))
+    ));
+
+    block_on(dashboard.send(speed(25)));
     for _ in 0..2 {
         block_on(record_error(PidError::BmsPid));
     }
-    poll(14_999);
+    poll(14_974);
     assert!(OUT.is_empty());
     poll(1);
     poll(25);
     // Compare the payload explicitly. Pid::eq ignores it.
     assert!(matches!(
         OUT.try_receive().unwrap(),
-        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 20 }))
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 25 }))
     ));
     poll(24);
     assert!(OUT.is_empty());
@@ -152,19 +174,40 @@ fn reporting_session() {
     state(State::IgnitionOff);
     poll(0);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOff));
+    // These car states share Parked, so no HSM re-entry occurs.
+    block_on(local_can.send(speed(45)));
     state(State::CheckCharging);
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::CheckCharging));
+    poll(25);
+    assert!(matches!(
+        OUT.try_receive().unwrap(),
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 45 }))
+    ));
+    state(State::IgnitionOff);
     poll(0);
     // Leave the queue full while requesting a flush, then enter shutdown.
     block_on(dashboard.send(speed(50)));
-    EVENTS.try_send(TelemetryEvent::SendNow).unwrap();
+    telemetry.try_send(TelemetryEvent::SendNow).unwrap();
     poll(0);
     poll(50);
+    // Include a new kind that was absent from the blocked flush.
+    block_on(local_can.send(Pid::OnBoardChargerPid(Default::default())));
     let shutdown = State::Shutdown(core::time::Duration::from_secs(300));
     state(shutdown.clone());
     poll(0);
-    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::CheckCharging));
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOff));
     poll(0);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(shutdown));
+    poll(25);
+    assert!(matches!(
+        OUT.try_receive().unwrap(),
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 50 }))
+    ));
+    poll(25);
+    assert!(matches!(OUT.try_receive().unwrap(), TxFrame::Obd2Pid(Pid::OnBoardChargerPid(_))));
+    poll(25);
+    assert!(OUT.is_empty());
     poll(120_000);
     assert!(OUT.is_empty());
     state(State::IgnitionOn);

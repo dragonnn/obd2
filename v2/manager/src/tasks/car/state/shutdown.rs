@@ -1,9 +1,9 @@
 use defmt::Format;
 use embassy_time::{Duration, Instant, Timer};
-use types::{State, TxFrame};
+use types::State;
 
 use super::{CarEvent, CarShutdownActionContext, CarShutdownActions};
-use crate::prelude::{EinkCarState, EinkEvent, Obd2Event, Obd2PidSets};
+use crate::prelude::{EinkCarState, EinkEvent, Obd2Event, Obd2PidSets, TelemetryEvent};
 
 #[derive(Debug, Clone, Format)]
 pub enum ShutdownEvent {
@@ -51,7 +51,7 @@ impl CarShutdownActions for CarShutdownActionContext<'_> {
             request.reason
         );
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::None)).await.ok();
-        self.radio_event_sender.try_send(TxFrame::State(State::Shutdown(duration.into()))).ok();
+        self.telemetry_event_sender.send(TelemetryEvent::CarState(State::Shutdown(duration.into()))).await.ok();
         self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::Shutdown)).await.ok();
     }
 }

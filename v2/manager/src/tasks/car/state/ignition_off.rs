@@ -1,16 +1,12 @@
 use embassy_time::{Duration, Instant};
-use types::{Pid, State, TxFrame};
+use types::{Pid, State};
 
 use super::{
     CarEvent,
     charging::ChargingEvent,
     shutdown::{ShutdownEvent, ShutdownRequest},
 };
-use crate::tasks::{
-    can::obd2::{Obd2Event, Obd2PidSets},
-    dashboard::state::DashboardEvent,
-    eink::state::{EinkCarState, EinkEvent},
-};
+use crate::prelude::{DashboardEvent, EinkCarState, EinkEvent, Obd2Event, Obd2PidSets, TelemetryEvent};
 
 pub(super) const FALLBACK_CHECK_INTERVAL: hsmc::Duration = hsmc::Duration::from_secs(5);
 const FALLBACK_TIMEOUT: Duration = Duration::from_secs(2 * 60);
@@ -44,7 +40,7 @@ impl super::CarIgnitionOffActions for super::CarIgnitionOffActionContext<'_> {
         info!("ignition off enter");
         self.dashboard_event_sender.send(DashboardEvent::PowerOff).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOff)).await.ok();
-        self.radio_event_sender.try_send(TxFrame::State(State::IgnitionOff)).ok();
+        self.telemetry_event_sender.send(TelemetryEvent::CarState(State::IgnitionOff)).await.ok();
         self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::IgnitionOff)).await.ok();
     }
 

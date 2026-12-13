@@ -1,7 +1,7 @@
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::Instant;
 use hsmc::statechart;
-use types::{GnssFix, Modem, Pid, State, TxFrame};
+use types::{GnssFix, Modem, Pid, State};
 
 use crate::prelude::*;
 
@@ -28,7 +28,7 @@ pub struct CarContext {
     dashboard_event_sender: DashboardSender,
     eink_event_sender: EinkSender,
     obd2_event_sender: Obd2Sender,
-    radio_event_sender: RadioSender,
+    telemetry_event_sender: TelemetrySender,
     radio_event_receiver: RadioReceiver,
     last_ignition_on: Option<Instant>,
 }
@@ -110,7 +110,7 @@ impl CarIgnitionOnActions for CarActionContext<'_> {
         info!("ignition on enter");
         self.dashboard_event_sender.send(DashboardEvent::PowerOn).await.ok();
         self.obd2_event_sender.send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn)).await.ok();
-        self.radio_event_sender.try_send(TxFrame::State(State::IgnitionOn)).ok();
+        self.telemetry_event_sender.send(TelemetryEvent::CarState(State::IgnitionOn)).await.ok();
         self.eink_event_sender.send(EinkEvent::CarState(EinkCarState::IgnitionOn)).await.ok();
     }
 
@@ -134,7 +134,7 @@ pub async fn run() {
         dashboard_event_sender: dashboard_event_sender(),
         eink_event_sender: eink_event_sender(),
         obd2_event_sender: obd2_event_sender(),
-        radio_event_sender: radio_event_sender(),
+        telemetry_event_sender: telemetry_event_sender(),
         radio_event_receiver: radio_event_receiver(),
         last_ignition_on: None,
     };
