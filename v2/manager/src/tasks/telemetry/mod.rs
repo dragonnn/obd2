@@ -8,7 +8,7 @@ pub use store::Source;
 use store::{PendingPidReports, PidReports};
 use types::{Pid, PidError, State, TxFrame};
 
-use crate::prelude::{RadioSender, radio_event_sender};
+use crate::prelude::{Obd2RefreshReceiver, RadioSender, radio_event_sender, subscribe_to_obd2_refreshes};
 
 pub mod store;
 
@@ -51,6 +51,8 @@ pub enum TelemetryEvent {
 
 pub struct TelemetryContext {
     radio_event_sender: RadioSender,
+    obd2_refreshes: Obd2RefreshReceiver,
+    flushed_in_mode: bool,
     state: Option<State>,
     state_pending: bool,
     flush: Option<Flush>,
@@ -82,6 +84,7 @@ statechart! {
         }
 
         state Reporting {
+            during: wait_for_pid_refresh(obd2_refreshes, flushed_in_mode);
             on(every HEARTBEAT) => heartbeat;
             on(SendNow) => flush;
 
@@ -104,6 +107,14 @@ statechart! {
     }
 }
 
+async fn wait_for_pid_refresh(refreshes: &mut Obd2RefreshReceiver, flushed_in_mode: &mut bool) -> TelemetryEvent {
+    if *flushed_in_mode {
+        return pending().await;
+    }
+    refreshes.changed().await;
+    TelemetryEvent::SendNow
+}
+
 // Wait outside the actions so a new car state can preempt a paced or blocked flush.
 async fn wait_for_radio_queue(
     radio_event_sender: &mut RadioSender,
@@ -123,13 +134,13 @@ async fn wait_for_radio_queue(
 impl TelemetryActions for TelemetryActionContext<'_> {
     async fn set_pending_state(&mut self) {
         let Some(TelemetryEvent::CarState(state)) = self.triggering_event() else { unreachable!() };
-        let changed = self.state.as_ref() != Some(state);
+        if self.state.as_ref() != Some(state) {
+            // Ignore refreshes from the previous mode, including changes within Parked.
+            self.obd2_refreshes.try_changed();
+            self.flushed_in_mode = false;
+        }
         self.state = Some(state.clone());
         self.state_pending = true;
-        // The event runs after the transition, including changes within Parked.
-        if changed && !matches!(state, State::Shutdown(_)) {
-            self.emit(TelemetryEvent::SendNow).unwrap();
-        }
     }
 
     async fn queue_next_frame(&mut self) {
@@ -152,10 +163,19 @@ impl TelemetryActions for TelemetryActionContext<'_> {
 
 impl TelemetryContext {
     fn new(radio_event_sender: RadioSender) -> Self {
-        Self { radio_event_sender, state: None, state_pending: false, flush: None }
+        Self {
+            radio_event_sender,
+            obd2_refreshes: subscribe_to_obd2_refreshes(),
+            flushed_in_mode: false,
+            state: None,
+            state_pending: false,
+            flush: None,
+        }
     }
 
     async fn start_flush(&mut self) {
+        // The first periodic deadline closes the early-flush window.
+        self.flushed_in_mode = true;
         if self.flush.is_none() {
             self.refresh_flush().await;
         }
@@ -168,6 +188,8 @@ impl TelemetryContext {
         let pending = STORE.lock().await.pending_reports();
         self.flush =
             (!pending.is_empty()).then(|| Flush { pending, started_at, next_frame: Instant::now() + FRAME_GAP });
+        // An empty refresh can be followed by a successful poll before the first deadline.
+        self.flushed_in_mode |= self.flush.is_some();
     }
 }
 

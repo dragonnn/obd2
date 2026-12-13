@@ -12,13 +12,13 @@ use postcard_rpc::header::{VarSeq, VarSeqKind};
 use postcard_rpc::host_client::{HostClient, HostErr, IoClosed, MultiSubRxError};
 use postcard_rpc::standard_icd::WireError;
 use protocol::{
-    HostAliveEndpoint, HostProbeTopic, Obd2PidTopic, RadioEventTopic, ShutdownAckEndpoint,
-    ShutdownRequestTopic,
+    HostAliveEndpoint, HostProbeTopic, Obd2PidTopic, Obd2PidsRefreshedTopic, RadioEventTopic,
+    ShutdownAckEndpoint, ShutdownRequestTopic,
 };
 use tokio::sync::broadcast;
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
-use types::{Pid, RxFrame};
+use types::RxFrame;
 
 use crate::context::AppContext;
 
@@ -59,7 +59,7 @@ async fn serve(
     // Subscribe per connection so reconnects start with fresh readings.
     let result = tokio::select! {
         result = answer(&client, shutdown_started, &app_context.radio_events) => result,
-        result = publish_pids(&client, app_context.obd2_pid_updates.subscribe()) => result.map_err(Into::into),
+        result = publish_pids(&client, app_context) => result.map_err(Into::into),
     };
 
     // Stop the I/O workers that were spawned for this connection.
@@ -69,23 +69,30 @@ async fn serve(
 
 async fn publish_pids(
     client: &HostClient<WireError>,
-    mut pid_updates: broadcast::Receiver<Pid>,
+    app_context: &AppContext,
 ) -> Result<(), IoClosed> {
+    let mut pid_updates = app_context.obd2_pid_updates.subscribe();
+    let mut refreshed = app_context.subscribe_to_obd2_refreshes();
     let mut seq = 0;
     loop {
-        match pid_updates.recv().await {
-            Ok(pid) => {
-                // Endpoint requests use positive sequences. Reserve negative ones
-                // for telemetry so replies from older firmware cannot collide.
-                seq = VarSeq::wrapping_add_negative(seq);
-                client
-                    .publish::<Obd2PidTopic>(VarSeq::Seq4(seq), &pid)
-                    .await?;
+        // Endpoint requests use positive sequences. Reserve negative ones for telemetry.
+        seq = VarSeq::wrapping_add_negative(seq);
+        tokio::select! {
+            // Publish queued readings before announcing their completed refresh.
+            biased;
+            update = pid_updates.recv() => match update {
+                Ok(pid) => client.publish::<Obd2PidTopic>(VarSeq::Seq4(seq), &pid).await?,
+                Err(broadcast::error::RecvError::Lagged(dropped)) => {
+                    warn!(dropped, "Dropped stale OBD2 PID updates on UART");
+                }
+                Err(broadcast::error::RecvError::Closed) => return Ok(()),
+            },
+            result = refreshed.changed() => {
+                if result.is_err() {
+                    return Ok(());
+                }
+                client.publish::<Obd2PidsRefreshedTopic>(VarSeq::Seq4(seq), &()).await?;
             }
-            Err(broadcast::error::RecvError::Lagged(dropped)) => {
-                warn!(dropped, "Dropped stale OBD2 PID updates on UART");
-            }
-            Err(broadcast::error::RecvError::Closed) => return Ok(()),
         }
     }
 }

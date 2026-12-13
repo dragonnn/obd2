@@ -14,6 +14,7 @@ use types::{
 mod charging;
 mod ignition_off;
 mod ignition_on;
+pub mod refresh;
 mod request;
 
 use crate::{
@@ -199,6 +200,7 @@ impl Obd2Context {
     }
 
     async fn send_pid_set_results(&self, set: Obd2PidSets, all_ok: bool, any_ok: bool) {
+        notify_obd2_pids_refreshed();
         self.car_event_sender.send(CarEvent::Obd2PidSetResultAll(set, all_ok)).await.ok();
         self.car_event_sender.send(CarEvent::Obd2PidSetResultAny(set, any_ok)).await.ok();
     }

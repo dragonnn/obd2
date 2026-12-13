@@ -6,7 +6,11 @@ macro_rules! info {
 
 include!("../../src/tasks/telemetry/mod.rs");
 
+#[path = "../../src/tasks/can/obd2/refresh.rs"]
+mod refresh;
+
 mod prelude {
+    pub use super::refresh::{Obd2RefreshReceiver, subscribe_to_obd2_refreshes};
     use super::{Channel, CriticalSectionRawMutex, TxFrame};
 
     pub type RadioSender = embassy_sync::channel::Sender<'static, CriticalSectionRawMutex, TxFrame, 1>;
@@ -25,6 +29,7 @@ use core::{
 use embassy_futures::block_on;
 use embassy_time::MockDriver;
 use prelude::OUT;
+use refresh::notify_obd2_pids_refreshed;
 use strum::IntoEnumIterator;
 use types::VehicleSpeedPid;
 
@@ -105,6 +110,7 @@ fn reporting_session() {
     let state = |state| block_on(telemetry.send(TelemetryEvent::CarState(state))).unwrap();
     let dashboard = update_pid_sender(Source::Dashboard);
     let local_can = update_pid_sender(Source::LocalCan);
+    let mut observer = subscribe_to_obd2_refreshes();
 
     poll(0);
     poll(90_000);
@@ -112,26 +118,44 @@ fn reporting_session() {
     block_on(local_can.send(speed(10)));
     assert!(!STORE.try_lock().unwrap().pending_reports().is_empty());
     block_on(dashboard.send(speed(20)));
+    notify_obd2_pids_refreshed();
     poll(15_000);
     assert!(OUT.is_empty());
     state(State::IgnitionOn);
     poll(0);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOn));
 
-    // State entry requests the pending readings without waiting for the periodic timer.
+    // Clearing telemetry's stale notification does not consume another task's refresh.
+    assert_eq!(observer.try_changed(), Some(()));
+    assert_eq!(observer.try_changed(), None);
+    let mut late_observer = subscribe_to_obd2_refreshes();
+    assert_eq!(late_observer.try_changed(), None);
+
+    // The state goes first. A refresh from before the change must not trigger the PID flush.
+    poll(100);
+    assert!(OUT.is_empty());
+    block_on(dashboard.send(speed(22)));
+    notify_obd2_pids_refreshed();
+    poll(0);
     poll(24);
     assert!(OUT.is_empty());
     poll(1);
     assert!(matches!(
         OUT.try_receive().unwrap(),
-        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 20 }))
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 22 }))
     ));
 
     block_on(dashboard.send(speed(25)));
+    assert_eq!(observer.try_changed(), Some(()));
+    assert_eq!(late_observer.try_changed(), Some(()));
+    // Further refreshes wait for the original periodic deadline.
+    notify_obd2_pids_refreshed();
+    notify_obd2_pids_refreshed();
+    poll(0);
     for _ in 0..2 {
         block_on(record_error(PidError::BmsPid));
     }
-    poll(14_974);
+    poll(14_874);
     assert!(OUT.is_empty());
     poll(1);
     poll(25);
@@ -154,6 +178,8 @@ fn reporting_session() {
     state(State::Charging);
     poll(0);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::Charging));
+    notify_obd2_pids_refreshed();
+    poll(0);
     poll(25);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::Obd2PidError(PidError::BmsPid));
     block_on(dashboard.send(speed(30)));
@@ -174,11 +200,33 @@ fn reporting_session() {
     state(State::IgnitionOff);
     poll(0);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOff));
+    // An empty cycle leaves the early flush available for the first readings.
+    notify_obd2_pids_refreshed();
+    poll(0);
+    block_on(local_can.send(speed(42)));
+    notify_obd2_pids_refreshed();
+    poll(0);
+    poll(25);
+    assert!(matches!(
+        OUT.try_receive().unwrap(),
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 42 }))
+    ));
+    // Repeating the same state must not rearm the early flush.
+    state(State::IgnitionOff);
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOff));
+    block_on(local_can.send(speed(44)));
+    notify_obd2_pids_refreshed();
+    poll(0);
+    poll(25);
+    assert!(OUT.is_empty());
     // These car states share Parked, so no HSM re-entry occurs.
     block_on(local_can.send(speed(45)));
     state(State::CheckCharging);
     poll(0);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::CheckCharging));
+    notify_obd2_pids_refreshed();
+    poll(0);
     poll(25);
     assert!(matches!(
         OUT.try_receive().unwrap(),
@@ -208,12 +256,29 @@ fn reporting_session() {
     assert!(matches!(OUT.try_receive().unwrap(), TxFrame::Obd2Pid(Pid::OnBoardChargerPid(_))));
     poll(25);
     assert!(OUT.is_empty());
+    block_on(dashboard.send(speed(60)));
+    notify_obd2_pids_refreshed();
     poll(120_000);
     assert!(OUT.is_empty());
     state(State::IgnitionOn);
     poll(0);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOn));
+    // The periodic timer wins when no new refresh arrives in this mode.
     poll(15_000);
     poll(25);
+    assert!(matches!(
+        OUT.try_receive().unwrap(),
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 60 }))
+    ));
+    block_on(dashboard.send(speed(70)));
+    notify_obd2_pids_refreshed();
+    poll(0);
+    poll(25);
     assert!(OUT.is_empty());
+    poll(14_950);
+    poll(25);
+    assert!(matches!(
+        OUT.try_receive().unwrap(),
+        TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 70 }))
+    ));
 }

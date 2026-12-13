@@ -35,9 +35,10 @@ endpoints! {
 topics! {
     list = TOPICS_IN;
     direction = TopicDirection::ToServer;
-    | TopicTy      | MessageTy | Path                 |
-    | -------      | --------- | ----                 |
-    | Obd2PidTopic | Pid       | "dashboard/obd2-pid" |
+    | TopicTy                | MessageTy | Path                            |
+    | -------                | --------- | ----                            |
+    | Obd2PidTopic           | Pid       | "dashboard/obd2-pid"            |
+    | Obd2PidsRefreshedTopic | ()        | "dashboard/obd2-pids-refreshed" |
 }
 
 topics! {

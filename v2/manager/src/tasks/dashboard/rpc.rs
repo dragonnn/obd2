@@ -23,7 +23,8 @@ use postcard_rpc::{
     },
 };
 use protocol::{
-    ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, Obd2PidTopic, RadioEventTopic, ShutdownAckEndpoint,
+    ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, Obd2PidTopic, Obd2PidsRefreshedTopic, RadioEventTopic,
+    ShutdownAckEndpoint,
 };
 use static_cell::ConstStaticCell;
 use types::Pid;
@@ -75,9 +76,10 @@ define_dispatch! {
     };
     topics_in: {
         list: protocol::TOPICS_IN;
-        | TopicTy      | kind     | handler      |
-        | -------      | ----     | -------      |
-        | Obd2PidTopic | async | dashboard_obd2_pid |
+        | TopicTy                | kind     | handler                       |
+        | -------                | ----     | -------                       |
+        | Obd2PidTopic           | async    | dashboard_obd2_pid            |
+        | Obd2PidsRefreshedTopic | blocking | dashboard_obd2_pids_refreshed |
     };
     topics_out: {
         list: protocol::TOPICS_OUT;
@@ -93,6 +95,10 @@ async fn dashboard_obd2_pid(context: &mut RpcContext, _header: VarHeader, pid: P
     if let Err(err) = context.car_event_sender.send(CarEvent::Obd2Pid(pid)).await {
         error!("error sending dashboard pid to car start: {}", defmt::Debug2Format(&err));
     }
+}
+
+fn dashboard_obd2_pids_refreshed(_context: &mut RpcContext, _header: VarHeader, (): (), _tx: &RpcSender) {
+    notify_obd2_pids_refreshed();
 }
 
 async fn host_alive(_context: &mut RpcContext, _header: VarHeader, id: ControlId) {
