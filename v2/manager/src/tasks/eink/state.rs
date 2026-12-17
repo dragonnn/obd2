@@ -14,7 +14,7 @@ use profont::PROFONT_9_POINT;
 
 use crate::{
     board::eink::{DisplayRotation, Eink as BoardEink, PartialUpdateError, WIDTH},
-    tasks::{dashboard::state::DashboardState, radio::RadioState},
+    tasks::{dashboard::state::DashboardState, radio::RadioState, telemetry::TemperatureControl},
 };
 
 const REFRESH_TIMEOUT: TimeDuration = TimeDuration::from_secs(30);
@@ -44,6 +44,7 @@ pub enum EinkEvent {
 
 pub struct EinkContext {
     eink: BoardEink,
+    temperature: TemperatureControl,
     needs_wakeup: bool,
     needs_full_refresh: bool,
     car_state: Option<EinkCarState>,
@@ -106,20 +107,26 @@ impl EinkInitActions for EinkActionContext<'_> {
 impl EinkSleepActions for EinkActionContext<'_> {
     async fn on_enter(&mut self) {
         let time = crate::rtc::get_rtc_time_local();
-        let label = heapless::format!(8; "{:02}:{:02}:{:02}", time.hour(), time.minute(), time.second()).unwrap();
-        // Rotate90 maps the bottom inset to native X. Keep the refresh byte-aligned.
+        let clock = heapless::format!(8; "{:02}:{:02}:{:02}", time.hour(), time.minute(), time.second()).unwrap();
+        let temperature = match self.temperature.get() {
+            Some(celsius) => heapless::format!(12; "{celsius:.1} °C").unwrap(),
+            None => heapless::String::try_from("--.- °C").unwrap(),
+        };
+        // Rotate90 maps the bottom inset to native X. Refresh both lines in one window.
         let panel_x = STATUS_MARGIN.next_multiple_of(8);
-        let width = PROFONT_9_POINT.character_size.width * label.len() as u32;
-        let row_top = self.eink.size().height - panel_x - STATUS_ROW_HEIGHT;
-        let region =
-            Rectangle::new(Point::new(STATUS_MARGIN as i32, row_top as i32), Size::new(width, STATUS_ROW_HEIGHT));
+        let size = Size::new(PROFONT_9_POINT.character_size.width * 8, 2 * STATUS_ROW_HEIGHT);
+        let top = self.eink.size().height - panel_x - size.height;
+        let region = Rectangle::new(Point::new(STATUS_MARGIN as i32, top as i32), size);
         self.eink.fill_solid(&region, BACKGROUND_COLOR).unwrap();
         let font = MonoTextStyle::new(&PROFONT_9_POINT, FOREGROUND_COLOR);
-        let bottom_left = region.top_left + Point::new(0, PROFONT_9_POINT.character_size.height as i32 + 5);
-        Text::with_baseline(label.as_str(), bottom_left, font, Baseline::Bottom)
-            .draw(&mut self.eink.clipped(&region))
-            .unwrap();
-        self.flush_row(panel_x, width).await;
+        let mut bottom_left = region.top_left + Point::new(0, STATUS_ROW_HEIGHT as i32);
+        for label in [temperature.as_str(), clock.as_str()] {
+            Text::with_baseline(label, bottom_left, font, Baseline::Bottom)
+                .draw(&mut self.eink.clipped(&region))
+                .unwrap();
+            bottom_left.y += STATUS_ROW_HEIGHT as i32;
+        }
+        self.flush_region(panel_x, size).await;
 
         if let Err(error) = self.eink.power_off().await {
             warn!("eink analog shutdown failed: {}", error);
@@ -185,13 +192,13 @@ impl EinkStatusUpdateActions for EinkActionContext<'_> {
     async fn display_state(&mut self) {
         let Some(&EinkEvent::Refresh(panel_x)) = self.triggering_event() else { unreachable!() };
         let row_width = self.eink.size().width - 2 * STATUS_MARGIN;
-        self.flush_row(panel_x, row_width).await;
+        self.flush_region(panel_x, Size::new(row_width, STATUS_ROW_HEIGHT)).await;
         trace!("eink idle, power-off in {} s without another update", IDLE_TIMEOUT.as_secs());
     }
 }
 
 impl EinkActionContext<'_> {
-    async fn flush_row(&mut self, panel_x: u32, row_width: u32) {
+    async fn flush_region(&mut self, panel_x: u32, size: Size) {
         let needs_full_refresh = self.needs_full_refresh;
         let needs_wakeup = self.needs_wakeup;
         let eink = &mut self.eink;
@@ -204,7 +211,7 @@ impl EinkActionContext<'_> {
                 return Ok(eink.flush_full().await?);
             }
             let result = {
-                let mut update = eink.prepare_partial_update(panel_x, STATUS_MARGIN, STATUS_ROW_HEIGHT, row_width)?;
+                let mut update = eink.prepare_partial_update(panel_x, STATUS_MARGIN, size.height, size.width)?;
                 update.flush().await
             };
             match result {
@@ -239,6 +246,7 @@ pub async fn run(mut eink: BoardEink) {
     eink.set_rotation(DisplayRotation::Rotate90);
     let ctx = EinkContext {
         eink,
+        temperature: TemperatureControl::new(),
         needs_wakeup: true,
         needs_full_refresh: false,
         car_state: None,

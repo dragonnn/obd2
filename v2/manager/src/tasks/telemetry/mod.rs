@@ -6,11 +6,13 @@ use embassy_time::{Duration as TimeDuration, Instant, Timer};
 use hsmc::{Duration, statechart};
 pub use store::Source;
 use store::{PendingPidReports, PidReports};
+pub use temperature::TemperatureControl;
 use types::{Pid, PidError, State, TxFrame};
 
 use crate::prelude::{Obd2RefreshReceiver, RadioSender, radio_event_sender, subscribe_to_obd2_refreshes};
 
 pub mod store;
+pub mod temperature;
 
 const HEARTBEAT: Duration = Duration::from_secs(60);
 const DRIVING_INTERVAL: Duration = Duration::from_secs(15);
@@ -50,6 +52,7 @@ pub enum TelemetryEvent {
 }
 
 pub struct TelemetryContext {
+    temperature: TemperatureControl,
     radio_event_sender: RadioSender,
     obd2_refreshes: Obd2RefreshReceiver,
     flushed_in_mode: bool,
@@ -60,6 +63,7 @@ pub struct TelemetryContext {
 
 struct Flush {
     pending: PendingPidReports,
+    temperature: Option<f32>,
     started_at: Instant,
     next_frame: Instant,
 }
@@ -84,6 +88,7 @@ statechart! {
         }
 
         state Reporting {
+            entry: start_sampling;
             during: wait_for_pid_refresh(obd2_refreshes, flushed_in_mode);
             on(every HEARTBEAT) => heartbeat;
             on(SendNow) => flush;
@@ -150,8 +155,15 @@ impl TelemetryActions for TelemetryActionContext<'_> {
                 self.state_pending = output.try_send(TxFrame::State(state.clone())).is_err();
             }
         } else if let Some(flush) = &mut self.flush {
-            STORE.lock().await.queue_next_frame(&mut flush.pending, output.into());
-            if flush.pending.is_empty() {
+            if !flush.pending.is_empty() {
+                STORE.lock().await.queue_next_frame(&mut flush.pending, output.into());
+            } else if let Some(celsius) = flush.temperature
+                && output.try_send(TxFrame::Temperature(celsius)).is_ok()
+            {
+                info!("telemetry queued die temperature average {} C", celsius);
+                flush.temperature = None;
+            }
+            if flush.pending.is_empty() && flush.temperature.is_none() {
                 info!("telemetry flush queued in {} ms", flush.started_at.elapsed().as_millis());
                 self.flush = None;
             } else {
@@ -164,6 +176,7 @@ impl TelemetryActions for TelemetryActionContext<'_> {
 impl TelemetryContext {
     fn new(radio_event_sender: RadioSender) -> Self {
         Self {
+            temperature: TemperatureControl::new(),
             radio_event_sender,
             obd2_refreshes: subscribe_to_obd2_refreshes(),
             flushed_in_mode: false,
@@ -186,10 +199,18 @@ impl TelemetryContext {
         // Already queued readings are marked clean. Include any new kinds that
         // arrived while the previous flush was waiting for radio queue space.
         let pending = STORE.lock().await.pending_reports();
-        self.flush =
-            (!pending.is_empty()).then(|| Flush { pending, started_at, next_frame: Instant::now() + FRAME_GAP });
-        // An empty refresh can be followed by a successful poll before the first deadline.
-        self.flushed_in_mode |= self.flush.is_some();
+        // An empty OBD2 cycle must leave the early flush available for the first successful poll.
+        if !self.flushed_in_mode && pending.is_empty() && !matches!(self.state, Some(State::Shutdown(_))) {
+            return;
+        }
+        let temperature = self.temperature.get();
+        self.flush = (!pending.is_empty() || temperature.is_some()).then(|| Flush {
+            pending,
+            temperature,
+            started_at,
+            next_frame: Instant::now() + FRAME_GAP,
+        });
+        self.flushed_in_mode = true;
     }
 }
 
@@ -200,6 +221,10 @@ impl TelemetryIdleActions for TelemetryActionContext<'_> {
 }
 
 impl TelemetryReportingActions for TelemetryActionContext<'_> {
+    async fn start_sampling(&mut self) {
+        self.temperature.start();
+    }
+
     async fn heartbeat(&mut self) {
         self.state_pending = true;
     }
@@ -230,6 +255,7 @@ impl TelemetryParkedActions for TelemetryActionContext<'_> {
 impl TelemetryShutdownActions for TelemetryActionContext<'_> {
     async fn final_flush(&mut self) {
         self.refresh_flush().await;
+        self.temperature.stop();
     }
 }
 

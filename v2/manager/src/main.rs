@@ -57,8 +57,19 @@ impl Wdg {
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    let board::Board { pins, spi, can_listen, can_obd2, eink, dashboard_uart, ext_uart: _ext_uart, radio, rtc, wdt } =
-        board::setup();
+    let board::Board {
+        pins,
+        spi,
+        can_listen,
+        can_obd2,
+        eink,
+        dashboard_uart,
+        ext_uart: _ext_uart,
+        radio,
+        temperature,
+        rtc,
+        wdt,
+    } = board::setup();
     rtc::init(rtc, persist::init());
     let (mut wdg0, mut wdg1) = Wdg::new(wdt).await;
 
@@ -72,6 +83,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(tasks::dashboard::state::run(pins.dashboard_power, rpc_sender).unwrap());
     spawner.spawn(tasks::can::obd2::run(can_obd2).unwrap());
     spawner.spawn(tasks::can::listen::run(can_listen).unwrap());
+    spawner.spawn(tasks::telemetry::temperature::run(temperature).unwrap());
     spawner.spawn(tasks::telemetry::run().unwrap());
     spawner.spawn(tasks::radio::run_delivery().unwrap());
     spawner.spawn(tasks::radio::run(radio).unwrap());

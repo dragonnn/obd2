@@ -36,6 +36,21 @@ mod tests {
     }
 
     #[test]
+    async fn die_temperature_shares_crystal() {
+        let mut sensor = board::setup().temperature;
+        let crystal_requested = || embassy_nrf::pac::CLOCK.hfclkrun().read().status();
+        for shared in [false, true] {
+            let radio_clock = if shared { Some(Hfxo::start().await) } else { None };
+            let celsius = defmt::unwrap!(with_timeout(Duration::from_millis(10), sensor.read_celsius()).await);
+            defmt::info!("nRF52840 die temperature {} C", celsius);
+            defmt::assert!((-40.0..=85.0).contains(&celsius));
+            defmt::assert!(crystal_requested() == shared);
+            drop(radio_clock);
+            defmt::assert!(!crystal_requested());
+        }
+    }
+
+    #[test]
     async fn spi_reopens_after_idle() {
         use embassy_futures::select::select;
         use embassy_nrf::pac::{P0, SPIM3, gpio::vals::Pull, spim::vals::Enable};

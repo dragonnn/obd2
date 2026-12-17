@@ -3,6 +3,26 @@
 macro_rules! info {
     ($($args:tt)*) => {};
 }
+macro_rules! debug {
+    ($($args:tt)*) => {};
+}
+macro_rules! warn {
+    ($($args:tt)*) => {};
+}
+
+mod board {
+    use super::{Channel, CriticalSectionRawMutex};
+
+    pub static READINGS: Channel<CriticalSectionRawMutex, f32, 1> = Channel::new();
+
+    pub struct Temperature;
+
+    impl Temperature {
+        pub async fn read_celsius(&mut self) -> f32 {
+            READINGS.receive().await
+        }
+    }
+}
 
 include!("../../src/tasks/telemetry/mod.rs");
 
@@ -281,4 +301,79 @@ fn reporting_session() {
         OUT.try_receive().unwrap(),
         TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 70 }))
     ));
+
+    // Start polling the real sampler with a simulated sensor. No placeholder was sent before its first read.
+    let mut sensor = board::Temperature;
+    let temperature = TemperatureControl::new();
+    let mut sampler = pin!(temperature::sample(&mut sensor));
+    let mut sample = || assert!(sampler.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending());
+    board::READINGS.try_send(-4.25).unwrap();
+    sample();
+    assert_eq!(temperature.get(), Some(-4.25));
+    board::READINGS.try_send(0.25).unwrap();
+    poll(999);
+    sample();
+    assert_eq!(temperature.get(), Some(-4.25));
+    poll(1);
+    sample();
+    assert_eq!(temperature.get(), Some(-2.0));
+    for _ in 0..7 {
+        board::READINGS.try_send(2.25).unwrap();
+        poll(1_000);
+        sample();
+    }
+    // The ninth reading evicts the oldest. Send the mean even without new PIDs.
+    assert_eq!(temperature.get(), Some(2.0));
+    poll(6_975);
+    poll(25);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::Temperature(2.0));
+
+    state(State::IgnitionOff);
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOff));
+    notify_obd2_pids_refreshed();
+    poll(0);
+    poll(25);
+    assert!(OUT.is_empty());
+    block_on(local_can.send(speed(0)));
+    notify_obd2_pids_refreshed();
+    poll(0);
+    poll(25);
+    // The temperature waits for the PID to leave the full radio queue.
+    poll(25);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::Obd2Pid(speed(0)));
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::Temperature(2.0));
+
+    // A stalled conversion invalidates the mean, then sampling starts a fresh window.
+    sample();
+    poll(10);
+    sample();
+    assert_eq!(temperature.get(), None);
+    board::READINGS.try_send(-0.25).unwrap();
+    poll(1_000);
+    sample();
+    // Stop with the next conversion in flight. The final flush retains the last valid mean.
+    poll(1_000);
+    sample();
+    assert_eq!(temperature.get(), Some(-0.25));
+    let shutdown = State::Shutdown(core::time::Duration::from_secs(300));
+    state(shutdown.clone());
+    poll(0);
+    assert_eq!(temperature.get(), Some(-0.25));
+    board::READINGS.try_send(0.0).unwrap();
+    sample();
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(shutdown));
+    assert_eq!(temperature.get(), Some(-0.25));
+    poll(25);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::Temperature(-0.25));
+    poll(60_000);
+    sample();
+    assert_eq!(temperature.get(), Some(-0.25));
+    assert!(OUT.is_empty());
+    state(State::IgnitionOn);
+    poll(0);
+    assert_eq!(temperature.get(), None);
+    sample();
+    assert_eq!(temperature.get(), Some(0.0));
 }

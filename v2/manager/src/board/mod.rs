@@ -15,6 +15,7 @@ use embassy_nrf::{
     Peri, bind_interrupts, buffered_uarte,
     gpio::{Input, Level, Output, OutputDrive, Pull},
     peripherals, spim,
+    temp::Temp,
     uarte::{self, Uarte},
 };
 use embassy_time::Timer;
@@ -42,6 +43,10 @@ bind_interrupts!(struct SpiIrqs {
     SPIM3 => spim::InterruptHandler<peripherals::SPI3>;
 });
 
+bind_interrupts!(struct TempIrqs {
+    TEMP => embassy_nrf::temp::InterruptHandler;
+});
+
 pub struct Board {
     pub pins: Pins,
     /// Shared SPIM3 bus. Other peripherals can use `SpiDevice::new(spi, cs)`.
@@ -52,8 +57,19 @@ pub struct Board {
     pub dashboard_uart: DashboardUart,
     pub ext_uart: Uarte<'static>, // UARTE1, TX P0.04 / RX P0.05, J4.2 / J4.3
     pub radio: Peri<'static, peripherals::RADIO>,
+    pub temperature: Temperature,
     pub rtc: Peri<'static, peripherals::RTC2>,
     pub wdt: Peri<'static, peripherals::WDT>,
+}
+
+pub struct Temperature(Temp<'static>);
+
+impl Temperature {
+    pub async fn read_celsius(&mut self) -> f32 {
+        // Nordic specifies TEMP accuracy with the crystal selected as HFCLK.
+        let _clock = Hfxo::start().await;
+        self.0.read().await.to_num::<f32>()
+    }
 }
 
 /// Keep these pins alive: dropping a GPIO driver resets its configuration.
@@ -104,7 +120,7 @@ impl DashboardPower {
 /// Establish idle GPIO levels before initializing the CAN controllers.
 pub fn setup() -> Board {
     let mut config = embassy_nrf::config::Config::default();
-    // The radio and dashboard UART request the high-frequency crystal as needed.
+    // The radio, dashboard UART and temperature sensor request the crystal as needed.
     config.hfclk_source = embassy_nrf::config::HfclkSource::Internal;
     config.lfclk_source = embassy_nrf::config::LfclkSource::ExternalXtal;
     config.dcdc.reg0 = false;
@@ -180,6 +196,7 @@ pub fn setup() -> Board {
         },
         ext_uart: Uarte::new(p.UARTE1, p.P0_05, p.P0_04, UartIrqs, uart_config),
         radio: p.RADIO,
+        temperature: Temperature(Temp::new(p.TEMP, TempIrqs)),
         rtc: p.RTC2,
         wdt: p.WDT,
     };
