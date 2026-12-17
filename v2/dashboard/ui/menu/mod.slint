@@ -1,9 +1,11 @@
+import { SettingsColors } from "settings-colors.slint";
 import { IconDisplay, IconSet, Icon } from "../icons.slint";
 import { PowerMenu } from "power-menu.slint";
-import { SettingsMenu } from "settings-menu.slint";
+import { ScreenSettings } from "screen-settings.slint";
+import { NetworkSettings } from "network-settings.slint";
 import { DebugPage, DebugCard } from "../debug/mod.slint";
 
-component MainMenuAction inherits Rectangle {
+component MenuAction inherits Rectangle {
     in property <Icon> icon;
     in property <string> label;
     callback selected();
@@ -25,7 +27,7 @@ component MainMenuAction inherits Rectangle {
         y: 55px;
         size: 110px;
         icon: root.icon;
-        stroke: #f2f4f3;
+        stroke: touch.pressed || root.highlight ? SettingsColors.gold : #f2f4f3;
         stroke-width: 4;
         absolute-stroke-width: true;
     }
@@ -63,7 +65,7 @@ component MainMenu inherits Rectangle {
 
     background: #000000;
 
-    MainMenuAction {
+    MenuAction {
         x: root.width / 6 - self.width / 2;
         width: 230px;
         height: root.height;
@@ -72,7 +74,7 @@ component MainMenu inherits Rectangle {
         selected => { root.settings-selected(); }
     }
 
-    MainMenuAction {
+    MenuAction {
         x: root.width / 2 - self.width / 2;
         width: 230px;
         height: root.height;
@@ -81,7 +83,7 @@ component MainMenu inherits Rectangle {
         selected => { root.debug-selected(); }
     }
 
-    MainMenuAction {
+    MenuAction {
         x: root.width * 5 / 6 - self.width / 2;
         width: 230px;
         height: root.height;
@@ -91,8 +93,31 @@ component MainMenu inherits Rectangle {
     }
 }
 
+enum SettingsPage { menu, screen, network }
+
+component SettingsMenu inherits Rectangle {
+    callback selected(SettingsPage);
+
+    MenuAction {
+        x: root.width / 4 - self.width / 2;
+        width: 230px;
+        icon: IconSet.Monitor;
+        label: "Screen";
+        selected => { root.selected(SettingsPage.screen); }
+    }
+
+    MenuAction {
+        x: root.width * 3 / 4 - self.width / 2;
+        width: 230px;
+        icon: IconSet.Wifi;
+        label: "Network";
+        selected => { root.selected(SettingsPage.network); }
+    }
+}
+
 export component MenuPage inherits Rectangle {
     in-out property <bool> settings-menu-open: false;
+    private property <SettingsPage> settings-page: SettingsPage.menu;
     in-out property <bool> power-menu-open: false;
     in-out property <bool> debug-menu-open: false;
     in property <[DebugCard]> debug-cards;
@@ -108,19 +133,24 @@ export component MenuPage inherits Rectangle {
     menu-swipe := SwipeGestureHandler {
         enabled: !root.debug-menu-open;
         handle-swipe-right: (root.settings-menu-open || root.power-menu-open)
-            && !settings.brightness-adjusting;
+            && !screen.brightness-adjusting;
 
         swiped => {
             if self.current-position.x > self.pressed-position.x + self.width / 4 {
-                root.settings-menu-open = false;
-                root.power-menu-open = false;
+                if root.settings-page != SettingsPage.menu {
+                    root.settings-page = SettingsPage.menu;
+                } else {
+                    root.settings-menu-open = false;
+                    root.power-menu-open = false;
+                }
             }
         }
 
         HorizontalLayout {
-            property <length> resting-x: root.settings-menu-open || root.power-menu-open
-                || root.debug-menu-open
-                ? -root.width : 0px;
+            property <length> resting-x: root.settings-page != SettingsPage.menu
+                ? -2 * root.width
+                : root.settings-menu-open || root.power-menu-open || root.debug-menu-open
+                    ? -root.width : 0px;
             property <length> swipe-offset;
             x: self.resting-x + self.swipe-offset;
             spacing: 0px;
@@ -159,12 +189,11 @@ export component MenuPage inherits Rectangle {
                 width: root.width;
                 height: root.height;
 
-                settings := SettingsMenu {
+                SettingsMenu {
                     visible: root.settings-menu-open;
                     width: parent.width;
                     height: parent.height;
-                    brightness <=> root.brightness;
-                    brightness-changed(value) => { root.brightness-changed(value); }
+                    selected(page) => { root.settings-page = page; }
                 }
 
                 PowerMenu {
@@ -183,6 +212,22 @@ export component MenuPage inherits Rectangle {
                     cards: root.debug-cards;
                     debug-index <=> root.debug-index;
                     exited => { root.debug-menu-open = false; }
+                }
+            }
+
+            Rectangle {
+                width: root.width;
+                height: root.height;
+
+                screen := ScreenSettings {
+                    visible: root.settings-page == SettingsPage.screen;
+                    brightness <=> root.brightness;
+                    brightness-changed(value) => { root.brightness-changed(value); }
+                }
+
+                NetworkSettings {
+                    visible: root.settings-page == SettingsPage.network;
+                    back => { root.settings-page = SettingsPage.menu; }
                 }
             }
         }

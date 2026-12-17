@@ -1,0 +1,189 @@
+import { SettingsColors } from "settings-colors.slint";
+import { IconDisplay, IconSet, Icon } from "../icons.slint";
+import "../debug/fonts/IBMPlexMono-Regular.ttf";
+
+export component WifiButton inherits Rectangle {
+    in property <string> label;
+    in property <Icon> icon;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <color> foreground: root.primary ? SettingsColors.on-gold : #f2f4f3;
+    callback clicked();
+
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    border-radius: 7px;
+    background: !root.enabled ? SettingsColors.selected : touch.pressed ? #59616a
+        : root.primary ? SettingsColors.gold : #263139;
+    accessible-role: button;
+    accessible-label: root.label;
+
+    if root.label != "": Text {
+        text: root.label;
+        color: root.foreground;
+        font-size: 22px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.label == "": IconDisplay {
+        icon: root.icon;
+        size: 28px;
+        stroke: root.foreground;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PasswordKeyboard inherits Rectangle {
+    in property <string> network-name;
+    callback confirmed();
+
+    // Only the on-screen keys edit this temporary, unmasked entry.
+    private property <[string]> characters: [];
+    private property <bool> symbols;
+    private property <bool> shifted;
+    private property <[[string]]> rows: !root.symbols ? [
+        ["q","w","e","r","t","y","u","i","o","p"],
+        ["a","s","d","f","g","h","j","k","l"],
+        ["z","x","c","v","b","n","m"]
+    ] : [
+        ["1","2","3","4","5","6","7","8","9","0"],
+        root.shifted ? ["~","\u{60}","|","\\","^","%","*","=","+"]
+                     : ["@","#","$","&","-","+","(",")","/"],
+        root.shifted ? ["[","]","{","}","<",">",";"]
+                     : ["!","?",":","'","\"",",","_"]
+    ];
+
+    changed network-name => {
+        root.characters = [];
+        root.symbols = false;
+        root.shifted = false;
+    }
+
+    function enter(value: string) {
+        root.characters.push(value);
+        if !root.symbols { root.shifted = false; }
+    }
+
+    VerticalLayout {
+        padding: 6px;
+        spacing: 5px;
+
+        Rectangle {
+            height: 45px;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 16px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    clip: true;
+                    if root.characters.length == 0: Text {
+                        x: 6px;
+                        text: "Password";
+                        font-size: 21px;
+                        vertical-alignment: center;
+                        color: #aeb8bd;
+                    }
+                    // Keep the newest characters and the caret visible for long entries.
+                    HorizontalLayout {
+                        x: min(0px, parent.width - self.width);
+                        width: self.preferred-width;
+                        cross-axis-alignment: center;
+                        for ch in root.characters: Text {
+                            text: ch;
+                            font-family: "IBM Plex Mono";
+                            font-size: 25px;
+                            color: #f2f4f3;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: 2px;
+                            height: 28px;
+                            background: SettingsColors.gold;
+                        }
+                    }
+                }
+                Text {
+                    text: root.network-name;
+                    max-width: 195px;
+                    overflow: elide;
+                    font-size: 20px;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    color: #aeb8bd;
+                }
+            }
+            Rectangle {
+                y: parent.height - self.height;
+                height: 2px;
+                background: #424950;
+            }
+        }
+
+        for row[i] in root.rows: HorizontalLayout {
+            spacing: 5px;
+            padding-left: i == 1 ? 30px : 0px;
+            padding-right: self.padding-left;
+
+            if i == 2: WifiButton {
+                width: 86px;
+                icon: IconSet.ArrowBigUp;
+                label: root.symbols ? (root.shifted ? "123" : "#+=") : "";
+                accessible-label: root.symbols ? "More symbols" : "Shift";
+                primary: root.shifted;
+                clicked => { root.shifted = !root.shifted; }
+            }
+
+            for key in row: WifiButton {
+                label: !root.symbols && root.shifted ? key.to-uppercase() : key;
+                clicked => { root.enter(self.label); }
+            }
+
+            if i == 2: WifiButton {
+                width: 86px;
+                icon: IconSet.Delete;
+                accessible-label: "Backspace";
+                clicked => {
+                    if root.characters.length > 0 {
+                        root.characters.remove(root.characters.length - 1);
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 5px;
+            WifiButton {
+                width: 116px;
+                label: root.symbols ? "ABC" : "123";
+                clicked => {
+                    root.symbols = !root.symbols;
+                    root.shifted = false;
+                }
+            }
+            WifiButton {
+                icon: IconSet.Space;
+                accessible-label: "Space";
+                clicked => { root.enter(" "); }
+            }
+            WifiButton {
+                width: 58px;
+                label: ".";
+                clicked => { root.enter("."); }
+            }
+            WifiButton {
+                width: 150px;
+                primary: true;
+                label: "Connect";
+                enabled: root.characters.length > 0;
+                foreground: self.enabled ? SettingsColors.on-gold : #aeb8bd;
+                clicked => { root.confirmed(); }
+            }
+        }
+    }
+}

@@ -1,0 +1,272 @@
+import { SettingsColors } from "settings-colors.slint";
+import { IconDisplay, IconSet } from "../icons.slint";
+import { PasswordKeyboard, WifiButton } from "wifi-controls.slint";
+
+struct Network {
+    name: string,
+    strength: int,
+    saved: bool,
+    auto-connect: bool,
+}
+
+component NetworkRow inherits Rectangle {
+    in property <Network> network;
+    in property <bool> selected;
+    in property <bool> connected;
+    callback clicked();
+
+    background: touch.pressed ? #263139 : root.selected ? SettingsColors.selected : transparent;
+    if root.selected: Rectangle {
+        x: 0px;
+        width: 4px;
+        background: SettingsColors.gold;
+    }
+    IconDisplay {
+        x: 15px;
+        size: 29px;
+        icon: root.network.strength >= 3 ? IconSet.Wifi
+            : root.network.strength == 2 ? IconSet.WifiHigh : IconSet.WifiLow;
+        stroke: root.connected ? SettingsColors.gold : #f2f4f3;
+    }
+    Text {
+        x: 56px;
+        width: parent.width - 108px;
+        text: root.network.name;
+        font-size: 21px;
+        font-weight: root.selected ? 600 : 400;
+        vertical-alignment: center;
+        overflow: elide;
+        color: #f2f4f3;
+    }
+    IconDisplay {
+        x: parent.width - self.width - 16px;
+        size: 26px;
+        icon: root.network.saved ? IconSet.BookmarkCheck : IconSet.CirclePlus;
+        stroke: root.network.saved ? SettingsColors.gold : #aeb8bd;
+        accessible-role: image;
+        accessible-label: root.network.saved ? "Saved" : "New";
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}
+
+component SavedNetwork inherits Rectangle {
+    in property <Network> network;
+    in property <bool> connected;
+    callback connect();
+    callback forget();
+    callback toggle-auto-connect();
+    private property <bool> confirming;
+    changed network => { root.confirming = false; }
+
+    VerticalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-top: 16px;
+        padding-bottom: 20px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: root.network.name;
+                min-width: 0px;
+                horizontal-stretch: 1;
+                font-size: 28px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                color: #f2f4f3;
+            }
+            Text {
+                text: "Saved";
+                font-size: 20px;
+                vertical-alignment: center;
+                color: #aeb8bd;
+            }
+        }
+
+        Rectangle {
+            height: 72px;
+            if root.confirming: Text {
+                text: "Forget this network?";
+                color: #f2f4f3;
+                font-size: 23px;
+                vertical-alignment: center;
+            }
+            if !root.confirming: Rectangle {
+                Text {
+                    x: 0px;
+                    text: "Auto-connect";
+                    color: #f2f4f3;
+                    font-size: 23px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: toggle.x - self.width - 14px;
+                    text: root.network.auto-connect ? "On" : "Off";
+                    color: root.network.auto-connect ? SettingsColors.gold : #aeb8bd;
+                    font-size: 21px;
+                    vertical-alignment: center;
+                }
+                toggle := Rectangle {
+                    x: parent.width - self.width;
+                    width: 74px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: root.network.auto-connect ? SettingsColors.gold : #424950;
+                    Rectangle {
+                        x: root.network.auto-connect ? parent.width - self.width - 4px : 4px;
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: root.network.auto-connect ? SettingsColors.on-gold : #f2f4f3;
+                    }
+                }
+                TouchArea {
+                    clicked => { root.toggle-auto-connect(); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            height: 66px;
+            spacing: 16px;
+
+            WifiButton {
+                label: root.confirming ? "Cancel" : "Forget";
+                foreground: root.confirming ? #f2f4f3 : #ffaaa0;
+                clicked => { root.confirming = !root.confirming; }
+            }
+            WifiButton {
+                primary: !root.confirming;
+                foreground: root.confirming ? #ffaaa0 : root.connected ? SettingsColors.gold : SettingsColors.on-gold;
+                label: root.confirming ? "Forget" : root.connected ? "Connected" : "Connect";
+                enabled: root.confirming || !root.connected;
+                clicked => {
+                    if root.confirming { root.forget(); }
+                    else { root.connect(); }
+                }
+            }
+        }
+    }
+}
+
+export component NetworkSettings inherits Rectangle {
+    callback back();
+
+    // UI preview only. No scan, credentials or changes to the device's Wi-Fi.
+    private property <[Network]> networks: [
+        { name: "Home Wi-Fi", strength: 3, saved: true, auto-connect: true },
+        { name: "Phone hotspot", strength: 3, saved: false, auto-connect: false },
+        { name: "Garage", strength: 2, saved: true, auto-connect: false },
+        { name: "Guest Wi-Fi", strength: 2, saved: false, auto-connect: false },
+        { name: "Studio", strength: 1, saved: false, auto-connect: false },
+        { name: "Coffee House", strength: 1, saved: false, auto-connect: false },
+    ];
+    private property <int> selected: 0;
+    private property <int> connected: 0;
+    private property <Network> current: root.networks[root.selected];
+
+    sidebar := Rectangle {
+        x: 0px;
+        width: root.width / 3;
+
+        status := Rectangle {
+            y: 0px;
+            height: 58px;
+            background: back-touch.pressed ? #263139 : transparent;
+            IconDisplay {
+                x: 14px;
+                size: 30px;
+                icon: IconSet.ChevronLeft;
+            }
+            Text {
+                x: 56px;
+                y: 3px;
+                height: 22px;
+                text: root.connected >= 0 ? "Connected to" : "Wi-Fi";
+                color: #aeb8bd;
+                font-size: 17px;
+                vertical-alignment: center;
+            }
+            Text {
+                x: 56px;
+                y: 24px;
+                width: parent.width - self.x - 12px;
+                height: 30px;
+                text: root.connected >= 0 ? root.networks[root.connected].name : "Not connected";
+                color: root.connected >= 0 ? SettingsColors.gold : #f2f4f3;
+                font-size: 21px;
+                font-weight: 600;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                y: 3px;
+                height: 22px;
+                width: parent.width - 32px;
+                text: "Demo";
+                color: #aeb8bd;
+                font-size: 17px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            back-touch := TouchArea { clicked => { root.back(); } }
+        }
+
+        list := Flickable {
+            property <length> row-height: self.height / 4;
+            y: status.height;
+            height: parent.height - self.y;
+            content-width: self.width;
+            content-height: root.networks.length * self.row-height;
+            for network[i] in root.networks: NetworkRow {
+                y: i * self.height;
+                width: sidebar.width;
+                height: list.row-height;
+                network: network;
+                selected: root.selected == i;
+                connected: root.connected == i;
+                clicked => { root.selected = i; }
+            }
+        }
+        Rectangle {
+            x: parent.width - self.width;
+            width: 1px;
+            background: #424950;
+        }
+        if list.content-height > list.height: Rectangle {
+            x: parent.width - self.width;
+            y: list.y - list.content-y * list.height / list.content-height;
+            height: list.height * list.height / list.content-height;
+            width: 4px;
+            background: #778089;
+        }
+    }
+
+    Rectangle {
+        x: sidebar.width;
+        width: root.width - self.x;
+        if root.visible && root.current.saved: SavedNetwork {
+            network: root.current;
+            connected: root.selected == root.connected;
+            connect => { root.connected = root.selected; }
+            toggle-auto-connect => {
+                root.networks[root.selected].auto-connect = !root.current.auto-connect;
+            }
+            forget => {
+                if root.selected == root.connected { root.connected = -1; }
+                root.networks[root.selected].saved = false;
+                root.networks[root.selected].auto-connect = false;
+            }
+        }
+        if root.visible && !root.current.saved: PasswordKeyboard {
+            network-name: root.current.name;
+            confirmed => {
+                root.networks[root.selected].saved = true;
+                root.networks[root.selected].auto-connect = true;
+                root.connected = root.selected;
+            }
+        }
+    }
+}
