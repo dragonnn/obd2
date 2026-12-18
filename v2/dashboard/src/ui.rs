@@ -190,6 +190,31 @@ fn apply(ui: &AppWindow, pid: &Pid, state: &mut UiState) {
     }
 }
 
+pub fn bind_radio_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
+    let weak = ui.as_weak();
+    let mut tx = ctx.radio_tx.subscribe();
+    let mut rx = ctx.radio_rx.subscribe();
+    slint::spawn_local(async move {
+        loop {
+            // Apply both current values before waiting, including activity during startup.
+            if let Some(ui) = weak.upgrade() {
+                ui.set_radio_tx(*tx.borrow_and_update());
+                ui.set_radio_rx(*rx.borrow_and_update());
+            } else {
+                break;
+            }
+            let changed = tokio::select! {
+                result = tx.changed() => result,
+                result = rx.changed() => result,
+            };
+            if changed.is_err() {
+                break;
+            }
+        }
+    })
+    .expect("spawn on the Slint event loop")
+}
+
 pub fn bind_wifi_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
     use crate::wifi::{Link, WifiEvent};
     use crate::{Network, Wifi};

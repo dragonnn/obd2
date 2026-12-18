@@ -1,4 +1,5 @@
 mod acks;
+pub mod activity;
 mod bridge_sync;
 mod delivery;
 
@@ -262,9 +263,14 @@ impl ScheduledRadio {
                         traffic_until = traffic_until.max(Instant::now() + TRAFFIC_LISTEN);
                     }
                     Some(Incoming::Message(bytes)) => {
-                        match RxMessage::from_bytes_encrypted(bytes).map(|message| message.frame) {
-                            Ok(RxFrame::TxFrameAck(id)) => acks::record(id),
-                            Ok(frame) => RX_PACKETS.immediate_publisher().publish_immediate(frame),
+                        match RxMessage::from_bytes_encrypted(bytes) {
+                            Ok(message) => {
+                                activity::RX.notify();
+                                match message.frame {
+                                    RxFrame::TxFrameAck(id) => acks::record(id),
+                                    frame => RX_PACKETS.immediate_publisher().publish_immediate(frame),
+                                }
+                            }
                             Err(error) => warn!("Radio message decode failed: {:?}", Debug2Format(&error)),
                         }
 
@@ -302,6 +308,7 @@ impl ScheduledRadio {
             return false;
         };
         if done {
+            activity::TX.notify();
             *next_data_at = message.attempt.sent(traffic_until);
             self.pending_message = None;
         }

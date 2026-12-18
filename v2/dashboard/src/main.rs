@@ -70,6 +70,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Keep the feed future alive until the end of the UI session.
     let _ui_feed = ui::bind_obd2_to_ui(app_context.clone(), &ui);
     let _wifi_feed = ui::bind_wifi_to_ui(&app_context, &ui);
+    let _radio_feed = ui::bind_radio_to_ui(&app_context, &ui);
 
     ui.run()?;
 

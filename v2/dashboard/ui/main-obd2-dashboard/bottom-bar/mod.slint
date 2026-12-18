@@ -9,7 +9,8 @@ export component BottomBar inherits Rectangle {
     in property <bool> gps-active: true;
     in property <bool> gps-has-fix: true;
     in property <bool> lte-connected: true;
-    in property <bool> lte-transferring: true;
+    in property <bool> radio-tx;
+    in property <bool> radio-rx;
     in property <float> humidity: 64;
     in property <float> ac-compressor-temperature: 7;
     in property <bool> ac-compressor-running: true;
@@ -45,7 +46,8 @@ export component BottomBar inherits Rectangle {
         x: gps.x - self.width - 6px; y: gps.y;
         width: 40px; height: gps.height;
         connected: root.lte-connected;
-        transferring: root.lte-transferring;
+        radio-tx: root.radio-tx;
+        radio-rx: root.radio-rx;
     }
     gps := GpsStatus {
         x: parent.width - self.width; y: 9px;

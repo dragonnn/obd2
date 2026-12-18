@@ -13,12 +13,11 @@ use postcard_rpc::host_client::{HostClient, HostErr, IoClosed, MultiSubRxError};
 use postcard_rpc::standard_icd::WireError;
 use protocol::{
     HostAliveEndpoint, HostProbeTopic, Obd2PidTopic, Obd2PidsRefreshedTopic, RadioEventTopic,
-    ShutdownAckEndpoint, ShutdownRequestTopic,
+    RadioRxTopic, RadioTxTopic, ShutdownAckEndpoint, ShutdownRequestTopic,
 };
 use tokio::sync::broadcast;
 use tokio::time::timeout;
 use tracing::{debug, error, info, warn};
-use types::RxFrame;
 
 use crate::context::AppContext;
 
@@ -58,12 +57,14 @@ async fn serve(
 
     // Subscribe per connection so reconnects start with fresh readings.
     let result = tokio::select! {
-        result = answer(&client, shutdown_started, &app_context.radio_events) => result,
+        result = answer(&client, shutdown_started, app_context) => result,
         result = publish_pids(&client, app_context) => result.map_err(Into::into),
     };
 
     // Stop the I/O workers that were spawned for this connection.
     client.close();
+    app_context.radio_tx.send_replace(false);
+    app_context.radio_rx.send_replace(false);
     result
 }
 
@@ -100,10 +101,16 @@ async fn publish_pids(
 async fn answer(
     client: &HostClient<WireError>,
     shutdown_started: &mut bool,
-    radio_events: &broadcast::Sender<RxFrame>,
+    app_context: &AppContext,
 ) -> Result<(), Box<dyn Error>> {
     let mut radio = client
         .subscribe_multi::<RadioEventTopic>(SUBSCRIPTION_QUEUE)
+        .await?;
+    let mut radio_tx = client
+        .subscribe_multi::<RadioTxTopic>(SUBSCRIPTION_QUEUE)
+        .await?;
+    let mut radio_rx = client
+        .subscribe_multi::<RadioRxTopic>(SUBSCRIPTION_QUEUE)
         .await?;
     let mut probes = client
         .subscribe_multi::<HostProbeTopic>(SUBSCRIPTION_QUEUE)
@@ -118,7 +125,17 @@ async fn answer(
             event = radio.recv() => {
                 if let Some(frame) = recv(event, "radio event")? {
                     info!(?frame, "Received radio event");
-                    let _ = radio_events.send(frame);
+                    let _ = app_context.radio_events.send(frame);
+                }
+            }
+            tx = radio_tx.recv() => {
+                if let Some(active) = recv(tx, "radio TX")? {
+                    app_context.radio_tx.send_replace(active);
+                }
+            }
+            rx = radio_rx.recv() => {
+                if let Some(active) = recv(rx, "radio RX")? {
+                    app_context.radio_rx.send_replace(active);
                 }
             }
             probe = probes.recv() => {

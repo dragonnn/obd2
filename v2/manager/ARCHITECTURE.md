@@ -191,7 +191,16 @@ by UART itself, but gives both programs one definition of their protocol,
 including endpoint keys and payload limits. Keep hardware drivers and handlers
 in their respective applications.
 
-The `dashboard/` paths determine the RPC keys. Update the manager firmware and
+The manager publishes independent boolean topics `radio/tx` and `radio/rx`
+while Dashboard is online. Each completed transmission (including retries)
+or successfully decoded message (including delivery ACKs) publishes `true`.
+After 200 ms without another message in that direction the manager publishes
+`false`. Fragments and synchronization traffic do not trigger the arrows.
+Dashboard exposes these values through `AppContext.radio_tx` and
+`AppContext.radio_rx`. The existing `dashboard/radio-event` topic continues
+to carry only non-ACK frames.
+
+The topic and endpoint paths determine the RPC keys. Update the manager firmware and
 dashboard application together so both use the same keys.
 
 Both applications must use the same `postcard-rpc` dependency source. The

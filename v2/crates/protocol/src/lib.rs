@@ -47,6 +47,8 @@ topics! {
     | TopicTy              | MessageTy | Path                     |
     | -------              | --------- | ----                     |
     | RadioEventTopic      | RxFrame   | "dashboard/radio-event"  |
+    | RadioTxTopic         | bool      | "radio/tx"               |
+    | RadioRxTopic         | bool      | "radio/rx"               |
     | HostProbeTopic       | ControlId | "dashboard/host-probe"   |
     | ShutdownRequestTopic | ControlId | "dashboard/shutdown-req" |
 }

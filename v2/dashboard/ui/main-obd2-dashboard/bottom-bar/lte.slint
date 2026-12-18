@@ -1,8 +1,22 @@
 import { IconDisplay, IconSet } from "../../icons.slint";
 
+// Keep the two halves of the Lucide ArrowUpDown icon in the same 24-unit viewbox.
+component RadioArrow inherits Path {
+    in property <bool> active;
+    x: 0px; y: 2px;
+    width: 22px; height: 22px;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    stroke: root.active ? #00c9ee : #555e57;
+    stroke-width: 2.75px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+}
+
 export component LteStatus inherits Rectangle {
     in property <bool> connected: true;
-    in property <bool> transferring: true;
+    in property <bool> radio-tx;
+    in property <bool> radio-rx;
     background: transparent;
 
     IconDisplay {
@@ -13,11 +27,12 @@ export component LteStatus inherits Rectangle {
         stroke-width: 2;
     }
     // Fit the arrows above the shorter bars without covering any of them.
-    IconDisplay {
-        x: 0px; y: 2px;
-        size: 22px;
-        icon: IconSet.ArrowUpDown;
-        stroke: root.connected && root.transferring ? #00c9ee : #555e57;
-        stroke-width: 3;
+    RadioArrow {
+        active: root.radio-tx;
+        commands: "M 3 8 L 7 4 L 11 8 M 7 4 L 7 20";
+    }
+    RadioArrow {
+        active: root.radio-rx;
+        commands: "M 21 16 L 17 20 L 13 16 M 17 20 L 17 4";
     }
 }

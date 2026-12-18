@@ -3,7 +3,7 @@
 use embassy_executor::Spawner;
 use embassy_futures::{
     join::join,
-    select::{Either, select},
+    select::{Either4, select4},
 };
 use embassy_sync::pubsub::WaitResult;
 use embassy_sync_0_7::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -24,7 +24,7 @@ use postcard_rpc::{
 };
 use protocol::{
     ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, Obd2PidTopic, Obd2PidsRefreshedTopic, RadioEventTopic,
-    ShutdownAckEndpoint,
+    RadioRxTopic, RadioTxTopic, ShutdownAckEndpoint,
 };
 use static_cell::ConstStaticCell;
 use types::Pid;
@@ -32,6 +32,7 @@ use types::Pid;
 use crate::{
     board::{DashboardUart, DashboardUartRx, DashboardUartTx},
     prelude::*,
+    tasks::radio::activity,
 };
 
 type UartTx = WireTxImpl<CriticalSectionRawMutex, DashboardUartTx>;
@@ -139,16 +140,25 @@ async fn forward_radio(sender: RpcSender) {
         }
         // Subscribe only while online so a fresh session never replays old frames.
         let mut rx: RadioReceiver = radio_event_receiver();
+        let mut tx_activity = activity::TX.subscribe();
+        let mut rx_activity = activity::RX.subscribe();
         loop {
-            match select(super::state::ONLINE.wait(), rx.next_message()).await {
-                Either::First(_) => break,
-                Either::Second(WaitResult::Lagged(count)) => warn!("Dashboard missed {} radio frames", count),
-                Either::Second(WaitResult::Message(frame)) => {
-                    seq = VarSeq::wrapping_add_negative(seq);
-                    if sender.publish::<RadioEventTopic>(VarSeq::Seq4(seq), &frame).await.is_err() {
-                        warn!("Dashboard radio publish failed");
-                    }
+            let event =
+                select4(super::state::ONLINE.wait(), rx.next_message(), tx_activity.next(), rx_activity.next()).await;
+            seq = VarSeq::wrapping_add_negative(seq);
+            let header = VarSeq::Seq4(seq);
+            let result = match event {
+                Either4::First(_) => break,
+                Either4::Second(WaitResult::Lagged(count)) => {
+                    warn!("Dashboard missed {} radio frames", count);
+                    continue;
                 }
+                Either4::Second(WaitResult::Message(frame)) => sender.publish::<RadioEventTopic>(header, &frame).await,
+                Either4::Third(active) => sender.publish::<RadioTxTopic>(header, &active).await,
+                Either4::Fourth(active) => sender.publish::<RadioRxTopic>(header, &active).await,
+            };
+            if result.is_err() {
+                warn!("Dashboard radio publish failed");
             }
         }
     }

@@ -23,6 +23,8 @@ export component MainObd2Dashboard inherits Rectangle {
     in property <float> cell-voltage-deviation;
     in property <float> minimum-temperature;
     in property <float> maximum-temperature;
+    in property <bool> radio-tx;
+    in property <bool> radio-rx;
     in property <float> auxiliary-voltage;
     in property <bool> ice-on;
     in property <bool> electric-on;
@@ -35,6 +37,8 @@ export component MainObd2Dashboard inherits Rectangle {
         humidity: root.humidity;
         ac-compressor-temperature: root.ac-compressor-temperature;
         ac-compressor-running: root.ac-compressor-running;
+        radio-tx: root.radio-tx;
+        radio-rx: root.radio-rx;
         auxiliary-voltage: root.auxiliary-voltage;
     }
 
