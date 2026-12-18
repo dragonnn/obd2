@@ -15,9 +15,10 @@ use protocol::{
     HostAliveEndpoint, HostProbeTopic, Obd2PidTopic, Obd2PidsRefreshedTopic, RadioEventTopic,
     RadioRxTopic, RadioTxTopic, ShutdownAckEndpoint, ShutdownRequestTopic,
 };
-use tokio::sync::broadcast;
-use tokio::time::timeout;
+use tokio::sync::{broadcast, watch};
+use tokio::time::{Instant, sleep_until, timeout};
 use tracing::{debug, error, info, warn};
+use types::{Modem, RxFrame};
 
 use crate::context::AppContext;
 
@@ -30,8 +31,14 @@ const OUTGOING_QUEUE: usize = 8;
 const SUBSCRIPTION_QUEUE: usize = 16;
 const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
+const GPS_FIX_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub async fn start(app_context: AppContext) {
+    // Keep the fix timeout running across UART reconnects.
+    tokio::spawn(track_gps(
+        app_context.radio_events.subscribe(),
+        app_context.gps_active.clone(),
+    ));
     let mut shutdown_started = false;
     loop {
         match serve(&mut shutdown_started, &app_context).await {
@@ -39,6 +46,27 @@ pub async fn start(app_context: AppContext) {
             Err(error) => warn!(port = UART, %error, "UART RPC disconnected"),
         }
         tokio::time::sleep(RECONNECT_DELAY).await;
+    }
+}
+
+async fn track_gps(mut radio: broadcast::Receiver<RxFrame>, active: watch::Sender<bool>) {
+    let mut deadline = Instant::now();
+    loop {
+        tokio::select! {
+            frame = radio.recv() => match frame {
+                Ok(RxFrame::Modem(Modem::GnssFix(_))) => {
+                    deadline = Instant::now() + GPS_FIX_TIMEOUT;
+                    if !*active.borrow() {
+                        active.send_replace(true);
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => break,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+            },
+            _ = sleep_until(deadline), if *active.borrow() => {
+                active.send_replace(false);
+            }
+        }
     }
 }
 
@@ -210,4 +238,54 @@ fn poweroff(shutdown_started: &mut bool) {
         }
         Err(error) => error!(%error, "Could not start poweroff"),
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn gps_expires_five_seconds_after_the_last_fix() {
+    async fn next_state(gps: &mut watch::Receiver<bool>) -> bool {
+        timeout(Duration::from_secs(6), gps.changed())
+            .await
+            .expect("GPS state did not change")
+            .unwrap();
+        *gps.borrow()
+    }
+
+    let (radio, events) = broadcast::channel(16);
+    let (active, mut gps) = watch::channel(false);
+    let tracker = tokio::spawn(track_gps(events, active));
+    let fix = RxFrame::Modem(Modem::GnssFix(types::GnssFix {
+        latitude: 0.0,
+        longitude: 0.0,
+        altitude: 0.0,
+        accuracy: 1.0,
+        year: 2026,
+        month: 1,
+        day: 1,
+        hour: 0,
+        minute: 0,
+        seconds: 0,
+        ms: 0,
+        elapsed: 0,
+    }));
+
+    radio.send(RxFrame::Modem(Modem::Connected)).unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!*gps.borrow());
+
+    radio.send(fix.clone()).unwrap();
+    assert!(next_state(&mut gps).await);
+
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let last_fix = Instant::now();
+    radio.send(fix.clone()).unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(*gps.borrow());
+    radio.send(RxFrame::Modem(Modem::Ping)).unwrap();
+    assert!(!next_state(&mut gps).await);
+    assert_eq!(last_fix.elapsed(), Duration::from_secs(5));
+
+    radio.send(fix).unwrap();
+    assert!(next_state(&mut gps).await);
+    drop(radio);
+    tracker.await.unwrap();
 }

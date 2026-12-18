@@ -18,6 +18,7 @@ pub struct AppContext {
     pub radio_events: broadcast::Sender<RxFrame>,
     pub radio_tx: watch::Sender<bool>,
     pub radio_rx: watch::Sender<bool>,
+    pub gps_active: watch::Sender<bool>,
     pub obd2_pid_updates: broadcast::Sender<Pid>,
 
     pub obd2_pids_events: mpsc::UnboundedSender<Obd2Event>,
@@ -54,6 +55,7 @@ impl AppContext {
                 radio_events,
                 radio_tx: watch::Sender::new(false),
                 radio_rx: watch::Sender::new(false),
+                gps_active: watch::Sender::new(false),
                 obd2_pid_updates,
 
                 obd2_pids_events: obd2_pids_events_tx,

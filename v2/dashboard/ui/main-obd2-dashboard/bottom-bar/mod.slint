@@ -6,8 +6,7 @@ import { AcStatus } from "ac.slint";
 
 export component BottomBar inherits Rectangle {
     in property <float> auxiliary-voltage: 14.2;
-    in property <bool> gps-active: true;
-    in property <bool> gps-has-fix: true;
+    in property <bool> gps-active;
     in property <bool> lte-connected: true;
     in property <bool> radio-tx;
     in property <bool> radio-rx;
@@ -53,6 +52,5 @@ export component BottomBar inherits Rectangle {
         x: parent.width - self.width; y: 9px;
         width: 40px; height: parent.height - 9px;
         active: root.gps-active;
-        has-fix: root.gps-has-fix;
     }
 }

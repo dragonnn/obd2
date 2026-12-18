@@ -31,6 +31,7 @@ export component AppWindow inherits Window {
     in-out property <float> maximum-temperature: 0;
     in-out property <bool> radio-tx;
     in-out property <bool> radio-rx;
+    in-out property <bool> gps-active;
     in-out property <float> auxiliary-voltage: 0;
     in-out property <bool> ice-on: false;
     in-out property <bool> electric-on: false;
@@ -102,6 +103,7 @@ export component AppWindow inherits Window {
                 maximum-temperature: root.maximum-temperature;
                 radio-tx: root.radio-tx;
                 radio-rx: root.radio-rx;
+                gps-active: root.gps-active;
                 auxiliary-voltage: root.auxiliary-voltage;
                 ice-on: root.ice-on;
                 electric-on: root.electric-on;

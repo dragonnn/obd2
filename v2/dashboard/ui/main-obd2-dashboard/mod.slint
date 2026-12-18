@@ -25,6 +25,7 @@ export component MainObd2Dashboard inherits Rectangle {
     in property <float> maximum-temperature;
     in property <bool> radio-tx;
     in property <bool> radio-rx;
+    in property <bool> gps-active;
     in property <float> auxiliary-voltage;
     in property <bool> ice-on;
     in property <bool> electric-on;
@@ -39,6 +40,7 @@ export component MainObd2Dashboard inherits Rectangle {
         ac-compressor-running: root.ac-compressor-running;
         radio-tx: root.radio-tx;
         radio-rx: root.radio-rx;
+        gps-active: root.gps-active;
         auxiliary-voltage: root.auxiliary-voltage;
     }
 

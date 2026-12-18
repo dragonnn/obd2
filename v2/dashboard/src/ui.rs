@@ -205,18 +205,21 @@ pub fn bind_radio_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<(
     let weak = ui.as_weak();
     let mut tx = ctx.radio_tx.subscribe();
     let mut rx = ctx.radio_rx.subscribe();
+    let mut gps = ctx.gps_active.subscribe();
     slint::spawn_local(async move {
         loop {
-            // Apply both current values before waiting, including activity during startup.
+            // Apply current values before waiting, including activity during startup.
             if let Some(ui) = weak.upgrade() {
                 ui.set_radio_tx(*tx.borrow_and_update());
                 ui.set_radio_rx(*rx.borrow_and_update());
+                ui.set_gps_active(*gps.borrow_and_update());
             } else {
                 break;
             }
             let changed = tokio::select! {
                 result = tx.changed() => result,
                 result = rx.changed() => result,
+                result = gps.changed() => result,
             };
             if changed.is_err() {
                 break;

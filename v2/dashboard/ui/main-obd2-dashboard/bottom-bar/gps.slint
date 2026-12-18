@@ -1,11 +1,10 @@
 import { IconDisplay, IconSet } from "../../icons.slint";
 
 export component GpsStatus inherits Rectangle {
-    in property <bool> has-fix: true;
-    in property <bool> active: true;
+    in property <bool> active;
     private property <float> pulse-phase: 0;
     background: transparent;
-    opacity: !root.active ? 0.3
+    opacity: !root.active ? 1
         : 0.45 + 0.55 * (1 - cos(root.pulse-phase * 360deg)) / 2;
 
     // LinuxFB has no vsync pacing: an `animate opacity` transition requests
@@ -23,8 +22,8 @@ export component GpsStatus inherits Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         size: 34px;
-        icon: IconSet.MapPin;
-        stroke: !root.active ? #718078 : root.has-fix ? #00dc45 : #e8b834;
+        icon: root.active ? IconSet.MapPin : IconSet.MapPinOff;
+        stroke: root.active ? #00dc45 : #555e57;
         stroke-width: 1.5;
     }
 }
