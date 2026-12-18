@@ -22,7 +22,8 @@ mod wifi;
 fn main() -> Result<(), Box<dyn Error>> {
     // Install the process-wide logger first so every thread, including Slint
     // and the plain threads below, is traced from the start.
-    tracing::subscriber::set_global_default(logging::subscriber())?;
+    let logs = logging::LogBuffer::new();
+    tracing::subscriber::set_global_default(logging::subscriber(logs.clone()))?;
 
     let (app_context, handles) = context::AppContext::new();
 
@@ -66,6 +67,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         board::spawn_system_action("system shutdown", "/sbin/poweroff", &[]);
     });
     ui.on_brightness_changed(board::write_brightness);
+    ui::bind_logs_to_ui(logs, &ui);
 
     // Keep the feed future alive until the end of the UI session.
     let _ui_feed = ui::bind_obd2_to_ui(app_context.clone(), &ui);

@@ -190,6 +190,17 @@ fn apply(ui: &AppWindow, pid: &Pid, state: &mut UiState) {
     }
 }
 
+pub fn bind_logs_to_ui(logs: crate::logging::LogBuffer, ui: &AppWindow) {
+    let view = ui.global::<crate::Logs>();
+    let rows = Rc::new(VecModel::default());
+    view.set_entries(rows.clone().into());
+    view.on_refresh(move || {
+        if let Some(entries) = logs.snapshot_if_changed() {
+            rows.set_vec(entries);
+        }
+    });
+}
+
 pub fn bind_radio_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
     let weak = ui.as_weak();
     let mut tx = ctx.radio_tx.subscribe();

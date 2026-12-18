@@ -1,0 +1,156 @@
+import { ListView } from "std-widgets.slint";
+import { IconDisplay, IconSet } from "../icons.slint";
+import { SettingsColors } from "settings-colors.slint";
+
+export struct LogEntry {
+    uptime: string,
+    level: string,
+    source: string,
+    message: string,
+}
+
+export global Logs {
+    in property <[LogEntry]> entries;
+    callback refresh();
+}
+
+component LogRow inherits HorizontalLayout {
+    in property <LogEntry> entry;
+
+    padding-left: 18px;
+    padding-right: 18px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+    spacing: 16px;
+    min-height: 34px;
+
+    Text {
+        width: 94px;
+        text: root.entry.uptime;
+        font-family: "IBM Plex Mono";
+        font-size: 16px;
+        color: #aeb8bd;
+        vertical-alignment: top;
+    }
+    Text {
+        width: 52px;
+        text: root.entry.level;
+        font-family: "IBM Plex Mono";
+        font-size: 17px;
+        color: root.entry.level == "ERROR" ? #ff8078
+            : root.entry.level == "WARN" ? SettingsColors.gold
+            : root.entry.level == "INFO" ? #73dba9
+            : root.entry.level == "DEBUG" ? #80caff : #c1a8f5;
+        vertical-alignment: top;
+    }
+    Text {
+        width: 93px;
+        text: root.entry.source;
+        font-size: 17px;
+        color: #aeb8bd;
+        overflow: elide;
+        vertical-alignment: top;
+    }
+    Text {
+        min-width: 0px;
+        horizontal-stretch: 1;
+        text: root.entry.message;
+        font-size: 18px;
+        color: #f2f4f3;
+        wrap: word-wrap;
+        vertical-alignment: top;
+    }
+}
+
+export component LogsPage inherits Rectangle {
+    callback back();
+    private property <bool> live: list.content-y >= 0px;
+
+    function show-latest() {
+        list.content-y = 0px;
+        Logs.refresh();
+    }
+
+    changed visible => {
+        if root.visible { root.show-latest(); }
+    }
+
+    // Keep the text still while reading history. Capture continues in Rust.
+    Timer {
+        interval: 500ms;
+        running: root.visible && root.live;
+        triggered => { Logs.refresh(); }
+    }
+
+    header := Rectangle {
+        y: 0px;
+        height: 58px;
+
+        IconDisplay {
+            x: 14px;
+            size: 30px;
+            icon: IconSet.ChevronLeft;
+        }
+        Text {
+            x: 56px;
+            text: "Logs";
+            font-size: 22px;
+            font-weight: 600;
+            color: #f2f4f3;
+        }
+        TouchArea {
+            x: 0px;
+            width: 150px;
+            clicked => { root.back(); }
+        }
+
+        Rectangle {
+            x: parent.width - self.width;
+            width: 118px;
+            IconDisplay {
+                x: 12px;
+                size: 24px;
+                icon: root.live ? IconSet.Activity : IconSet.ArrowUpToLine;
+                stroke: SettingsColors.gold;
+            }
+            Text {
+                x: 45px;
+                text: root.live ? "Live" : "Latest";
+                color: SettingsColors.gold;
+                font-size: 18px;
+                font-weight: 600;
+            }
+            TouchArea {
+                enabled: !root.live;
+                clicked => { root.show-latest(); }
+            }
+        }
+    }
+
+    list := ListView {
+        y: header.height;
+        height: parent.height - self.y;
+        mouse-drag-pan-enabled: true;
+        horizontal-scrollbar-policy: always-off;
+        vertical-scrollbar-policy: always-off;
+
+        for entry in Logs.entries: LogRow {
+            width: list.visible-width;
+            height: self.preferred-height;
+            entry: entry;
+        }
+    }
+
+    if list.content-height > list.height: Rectangle {
+        width: 4px;
+        x: parent.width - self.width;
+        y: list.y - list.content-y * list.height / list.content-height;
+        height: list.height * list.height / list.content-height;
+        background: #778089;
+    }
+    if Logs.entries.length == 0: Text {
+        text: "Waiting for logs…";
+        color: #aeb8bd;
+        font-size: 22px;
+    }
+}

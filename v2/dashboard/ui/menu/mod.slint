@@ -1,5 +1,6 @@
 import { SettingsColors } from "settings-colors.slint";
 import { IconDisplay, IconSet, Icon } from "../icons.slint";
+import { LogsPage } from "logs.slint";
 import { PowerMenu } from "power-menu.slint";
 import { ScreenSettings } from "screen-settings.slint";
 import { NetworkSettings } from "network-settings.slint";
@@ -58,38 +59,37 @@ component MenuAction inherits Rectangle {
     }
 }
 
-component MainMenu inherits Rectangle {
-    callback settings-selected();
-    callback debug-selected();
-    callback power-selected();
+enum MainPage { menu, settings, debug, logs, power }
 
-    background: #000000;
+component MainMenu inherits HorizontalLayout {
+    callback selected(MainPage);
 
     MenuAction {
-        x: root.width / 6 - self.width / 2;
-        width: 230px;
-        height: root.height;
+        width: root.width / 4;
         icon: IconSet.Settings;
         label: "Settings";
-        selected => { root.settings-selected(); }
+        selected => { root.selected(MainPage.settings); }
     }
 
     MenuAction {
-        x: root.width / 2 - self.width / 2;
-        width: 230px;
-        height: root.height;
+        width: root.width / 4;
         icon: IconSet.Bug;
         label: "Debug";
-        selected => { root.debug-selected(); }
+        selected => { root.selected(MainPage.debug); }
     }
 
     MenuAction {
-        x: root.width * 5 / 6 - self.width / 2;
-        width: 230px;
-        height: root.height;
+        width: root.width / 4;
+        icon: IconSet.ScrollText;
+        label: "Logs";
+        selected => { root.selected(MainPage.logs); }
+    }
+
+    MenuAction {
+        width: root.width / 4;
         icon: IconSet.Power;
         label: "Power";
-        selected => { root.power-selected(); }
+        selected => { root.selected(MainPage.power); }
     }
 }
 
@@ -116,10 +116,10 @@ component SettingsMenu inherits Rectangle {
 }
 
 export component MenuPage inherits Rectangle {
-    in-out property <bool> settings-menu-open: false;
+    private property <MainPage> page: MainPage.menu;
     private property <SettingsPage> settings-page: SettingsPage.menu;
-    in-out property <bool> power-menu-open: false;
-    in-out property <bool> debug-menu-open: false;
+    out property <bool> submenu-open: root.page != MainPage.menu;
+    out property <bool> debug-menu-open: root.page == MainPage.debug;
     in property <[DebugCard]> debug-cards;
     in-out property <int> debug-index: 0;
     in-out property <int> brightness: 255;
@@ -132,16 +132,14 @@ export component MenuPage inherits Rectangle {
 
     menu-swipe := SwipeGestureHandler {
         enabled: !root.debug-menu-open;
-        handle-swipe-right: (root.settings-menu-open || root.power-menu-open)
-            && !screen.brightness-adjusting;
+        handle-swipe-right: root.submenu-open && !screen.brightness-adjusting;
 
         swiped => {
             if self.current-position.x > self.pressed-position.x + self.width / 4 {
                 if root.settings-page != SettingsPage.menu {
                     root.settings-page = SettingsPage.menu;
                 } else {
-                    root.settings-menu-open = false;
-                    root.power-menu-open = false;
+                    root.page = MainPage.menu;
                 }
             }
         }
@@ -149,8 +147,7 @@ export component MenuPage inherits Rectangle {
         HorizontalLayout {
             property <length> resting-x: root.settings-page != SettingsPage.menu
                 ? -2 * root.width
-                : root.settings-menu-open || root.power-menu-open || root.debug-menu-open
-                    ? -root.width : 0px;
+                : root.submenu-open ? -root.width : 0px;
             property <length> swipe-offset;
             x: self.resting-x + self.swipe-offset;
             spacing: 0px;
@@ -167,21 +164,9 @@ export component MenuPage inherits Rectangle {
             MainMenu {
                 width: root.width;
                 height: root.height;
-                settings-selected => {
-                    root.power-menu-open = false;
-                    root.debug-menu-open = false;
-                    root.settings-menu-open = true;
-                }
-                power-selected => {
-                    root.settings-menu-open = false;
-                    root.debug-menu-open = false;
-                    root.power-menu-open = true;
-                }
-                debug-selected => {
-                    root.settings-menu-open = false;
-                    root.power-menu-open = false;
-                    root.debug-index = 0;
-                    root.debug-menu-open = true;
+                selected(page) => {
+                    if page == MainPage.debug { root.debug-index = 0; }
+                    root.page = page;
                 }
             }
 
@@ -190,14 +175,19 @@ export component MenuPage inherits Rectangle {
                 height: root.height;
 
                 SettingsMenu {
-                    visible: root.settings-menu-open;
+                    visible: root.page == MainPage.settings;
                     width: parent.width;
                     height: parent.height;
                     selected(page) => { root.settings-page = page; }
                 }
 
+                LogsPage {
+                    visible: root.page == MainPage.logs;
+                    back => { root.page = MainPage.menu; }
+                }
+
                 PowerMenu {
-                    visible: root.power-menu-open;
+                    visible: root.page == MainPage.power;
                     width: parent.width;
                     height: parent.height;
                     restart-requested => { root.restart-requested(); }
@@ -211,7 +201,7 @@ export component MenuPage inherits Rectangle {
                     height: parent.height;
                     cards: root.debug-cards;
                     debug-index <=> root.debug-index;
-                    exited => { root.debug-menu-open = false; }
+                    exited => { root.page = MainPage.menu; }
                 }
             }
 
