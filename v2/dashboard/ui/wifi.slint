@@ -1,0 +1,37 @@
+import { IconDisplay, IconSet } from "icons.slint";
+
+export struct Network {
+    name: string,
+    strength: int,
+    saved: bool,
+    auto-connect: bool,
+    open: bool,
+}
+
+export global Wifi {
+    in-out property <[Network]> networks;
+    in-out property <int> selected: -1;
+    in property <string> connected;
+    in property <int> strength;
+    in property <string> connecting;
+    in property <string> ip-address;
+    in property <string> error;
+    in property <bool> scanning;
+    in property <bool> available;
+    callback menu(bool);
+    callback scan();
+    callback connect(string, [string]);
+    callback forget(string);
+    callback auto-connect(string, bool);
+}
+
+export component WifiIcon inherits IconDisplay {
+    in property <int> strength;
+    in property <bool> connected;
+    in property <bool> connecting;
+
+    icon: root.connecting ? IconSet.WifiSync
+        : root.strength == 1 ? IconSet.WifiLow
+        : root.strength == 2 ? IconSet.WifiHigh
+        : root.strength >= 3 || root.connected ? IconSet.Wifi : IconSet.WifiOff;
+}

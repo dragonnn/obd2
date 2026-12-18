@@ -43,7 +43,7 @@ build_obd2_binary() {
 # SSH deployment target for the obd2-ssh action. The defaults match the key
 # installed by the rootfs overlay. Override with LYRA_SSH_HOST, LYRA_SSH_USER
 # or LYRA_SSH_KEY.
-lyra_ssh_host=${LYRA_SSH_HOST:-192.168.89.107}
+lyra_ssh_host=${LYRA_SSH_HOST:-192.168.90.116}
 lyra_ssh_user=${LYRA_SSH_USER:-root}
 lyra_ssh_key=${LYRA_SSH_KEY:-$HOME/.ssh/id_ed25519_lyra}
 

@@ -6,17 +6,18 @@ export component LteStatus inherits Rectangle {
     background: transparent;
 
     IconDisplay {
-        x: 0px; y: (parent.height - self.height) / 2;
-        size: 28px;
+        x: parent.width - self.width; y: parent.height - self.height;
+        size: 36px;
         icon: IconSet.Signal;
         stroke: root.connected ? #f2f4f3 : #555e57;
         stroke-width: 2;
     }
+    // Fit the arrows above the shorter bars without covering any of them.
     IconDisplay {
-        x: 36px; y: (parent.height - self.height) / 2;
-        size: 32px;
+        x: 0px; y: 2px;
+        size: 22px;
         icon: IconSet.ArrowUpDown;
         stroke: root.connected && root.transferring ? #00c9ee : #555e57;
-        stroke-width: 2.5;
+        stroke-width: 3;
     }
 }

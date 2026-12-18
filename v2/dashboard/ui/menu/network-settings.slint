@@ -1,30 +1,7 @@
 import { SettingsColors } from "settings-colors.slint";
 import { IconDisplay, IconSet } from "../icons.slint";
 import { PasswordKeyboard, WifiButton } from "wifi-controls.slint";
-
-export struct Network {
-    name: string,
-    strength: int,
-    saved: bool,
-    auto-connect: bool,
-    open: bool,
-}
-
-export global Wifi {
-    in-out property <[Network]> networks;
-    in-out property <int> selected: -1;
-    in property <string> connected;
-    in property <string> connecting;
-    in property <string> ip-address;
-    in property <string> error;
-    in property <bool> scanning;
-    in property <bool> available;
-    callback menu(bool);
-    callback scan();
-    callback connect(string, [string]);
-    callback forget(string);
-    callback auto-connect(string, bool);
-}
+import { Wifi, Network, WifiIcon } from "../wifi.slint";
 
 component NetworkRow inherits Rectangle {
     in property <Network> network;
@@ -38,12 +15,11 @@ component NetworkRow inherits Rectangle {
         width: 4px;
         background: SettingsColors.gold;
     }
-    IconDisplay {
+    WifiIcon {
         x: 15px;
         size: 29px;
-        icon: root.network.strength >= 3 ? IconSet.Wifi
-            : root.network.strength == 2 ? IconSet.WifiHigh
-            : root.network.strength == 1 ? IconSet.WifiLow : IconSet.WifiOff;
+        strength: root.network.strength;
+        connected: root.connected;
         stroke: root.connected ? SettingsColors.gold : #f2f4f3;
     }
     Text {

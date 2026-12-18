@@ -1,3 +1,4 @@
+import { Wifi, WifiIcon } from "../../wifi.slint";
 import { AuxBattery } from "aux-battery.slint";
 import { GpsStatus } from "gps.slint";
 import { LteStatus } from "lte.slint";
@@ -31,17 +32,25 @@ export component BottomBar inherits Rectangle {
         width: 130px; height: parent.height - 9px;
         voltage: root.auxiliary-voltage;
     }
-    GpsStatus {
-        x: (parent.width - self.width) / 2; y: 9px;
+    WifiIcon {
+        x: lte.x - self.width - 18px;
+        y: lte.y + (lte.height - self.height) / 2;
+        size: 32px;
+        strength: Wifi.strength;
+        connected: Wifi.connected != "";
+        connecting: Wifi.connecting != "";
+        stroke: self.connecting ? #e8b834 : self.connected ? #f2f4f3 : #555e57;
+    }
+    lte := LteStatus {
+        x: gps.x - self.width - 6px; y: gps.y;
+        width: 40px; height: gps.height;
+        connected: root.lte-connected;
+        transferring: root.lte-transferring;
+    }
+    gps := GpsStatus {
+        x: parent.width - self.width; y: 9px;
         width: 40px; height: parent.height - 9px;
         active: root.gps-active;
         has-fix: root.gps-has-fix;
-    }
-
-    LteStatus {
-        x: parent.width - self.width - 62px; y: 9px;
-        width: 68px; height: parent.height - 9px;
-        connected: root.lte-connected;
-        transferring: root.lte-transferring;
     }
 }

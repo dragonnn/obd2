@@ -265,10 +265,12 @@ pub fn bind_wifi_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()
                     },
                 })
                 .collect();
+            let active = rows.iter().position(|row| row.name == connected);
+            wifi.set_strength(active.map_or(0, |i| rows[i].strength));
             if !previous.iter().eq(rows.iter().cloned()) {
                 let index = selected
                     .and_then(|old| rows.iter().position(|row| row.name == old.name))
-                    .or_else(|| rows.iter().position(|row| row.name == connected))
+                    .or(active)
                     .or_else(|| (!rows.is_empty()).then_some(0));
                 wifi.set_networks(ModelRc::new(VecModel::from(rows)));
                 wifi.set_selected(index.map_or(-1, |i| i as i32));
