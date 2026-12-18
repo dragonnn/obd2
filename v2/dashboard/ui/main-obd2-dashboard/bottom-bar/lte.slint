@@ -1,5 +1,45 @@
 import { IconDisplay, IconSet } from "../../icons.slint";
 
+export global ModemStatus {
+    in property <int> strength;
+    in property <int> battery-percent: -1;
+    in property <bool> charging;
+    in property <bool> low-voltage;
+}
+
+export component ModemBattery inherits Rectangle {
+    private property <bool> known: ModemStatus.battery-percent >= 0;
+    private property <color> tint: !root.known ? #555e57
+        : ModemStatus.low-voltage ? #ff524d
+        : ModemStatus.charging ? #00dc45
+        : ModemStatus.battery-percent <= 15 ? #e8b834 : #f2f4f3;
+    background: transparent;
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - 30px) / 2;
+        width: 8px; height: 3px;
+        border-radius: 1px;
+        background: root.tint;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - 30px) / 2 + 5px;
+        width: 20px; height: 25px;
+        border-width: 2px;
+        border-radius: 4px;
+        border-color: root.tint;
+
+        if ModemStatus.battery-percent > 0 : Rectangle {
+            x: 4px; y: parent.height - self.height - 4px;
+            width: parent.width - 8px;
+            height: max(1px, (parent.height - 8px) * ModemStatus.battery-percent / 100);
+            border-radius: 1px;
+            background: root.tint;
+        }
+    }
+}
+
 // Keep the two halves of the Lucide ArrowUpDown icon in the same 24-unit viewbox.
 component RadioArrow inherits Path {
     in property <bool> active;
@@ -14,16 +54,25 @@ component RadioArrow inherits Path {
 }
 
 export component LteStatus inherits Rectangle {
-    in property <bool> connected: true;
     in property <bool> radio-tx;
     in property <bool> radio-rx;
     background: transparent;
 
-    IconDisplay {
+    bars := IconDisplay {
         x: parent.width - self.width; y: parent.height - self.height;
         size: 36px;
         icon: IconSet.Signal;
-        stroke: root.connected ? #f2f4f3 : #555e57;
+        stroke: #555e57;
+        stroke-width: 2;
+    }
+    if ModemStatus.strength > 0 : IconDisplay {
+        x: bars.x; y: bars.y;
+        size: bars.size;
+        icon: ModemStatus.strength == 1 ? IconSet.SignalZero
+            : ModemStatus.strength == 2 ? IconSet.SignalLow
+            : ModemStatus.strength == 3 ? IconSet.SignalMedium
+            : ModemStatus.strength == 4 ? IconSet.SignalHigh : IconSet.Signal;
+        stroke: #f2f4f3;
         stroke-width: 2;
     }
     // Fit the arrows above the shorter bars without covering any of them.

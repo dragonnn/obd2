@@ -9,6 +9,14 @@ use crate::wifi::{WifiEvent, WifiSnapshot};
 
 const OBD2_PID_UPDATE_QUEUE: usize = 32;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModemBattery {
+    pub voltage: f32,
+    pub low_voltage: bool,
+    pub soc: u8,
+    pub charging: bool,
+}
+
 #[derive(Clone)]
 pub struct AppContext {
     pub wifi_events: mpsc::UnboundedSender<WifiEvent>,
@@ -19,6 +27,8 @@ pub struct AppContext {
     pub radio_tx: watch::Sender<bool>,
     pub radio_rx: watch::Sender<bool>,
     pub gps_active: watch::Sender<bool>,
+    pub modem_signal: watch::Sender<Option<u16>>,
+    pub modem_battery: watch::Sender<Option<ModemBattery>>,
     pub obd2_pid_updates: broadcast::Sender<Pid>,
 
     pub obd2_pids_events: mpsc::UnboundedSender<Obd2Event>,
@@ -56,6 +66,8 @@ impl AppContext {
                 radio_tx: watch::Sender::new(false),
                 radio_rx: watch::Sender::new(false),
                 gps_active: watch::Sender::new(false),
+                modem_signal: watch::Sender::new(None),
+                modem_battery: watch::Sender::new(None),
                 obd2_pid_updates,
 
                 obd2_pids_events: obd2_pids_events_tx,

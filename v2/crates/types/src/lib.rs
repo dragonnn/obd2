@@ -526,6 +526,8 @@ pub enum Modem {
     Ping,
     Pong,
     Message(String),
+    /// LTE signal magnitude in dBm (Some(95) means -95 dBm), or None when unavailable.
+    Signal(Option<u16>),
 }
 
 #[derive(Debug, Format, Clone, Deserialize, Serialize, Schema)]

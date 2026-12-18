@@ -1,13 +1,12 @@
 import { Wifi, WifiIcon } from "../../wifi.slint";
 import { AuxBattery } from "aux-battery.slint";
 import { GpsStatus } from "gps.slint";
-import { LteStatus } from "lte.slint";
+import { LteStatus, ModemBattery } from "lte.slint";
 import { AcStatus } from "ac.slint";
 
 export component BottomBar inherits Rectangle {
     in property <float> auxiliary-voltage: 14.2;
     in property <bool> gps-active;
-    in property <bool> lte-connected: true;
     in property <bool> radio-tx;
     in property <bool> radio-rx;
     in property <float> humidity: 64;
@@ -42,11 +41,14 @@ export component BottomBar inherits Rectangle {
         stroke: self.connecting ? #e8b834 : self.connected ? #f2f4f3 : #555e57;
     }
     lte := LteStatus {
-        x: gps.x - self.width - 6px; y: gps.y;
+        x: modem-battery.x - self.width - 8px; y: gps.y;
         width: 40px; height: gps.height;
-        connected: root.lte-connected;
         radio-tx: root.radio-tx;
         radio-rx: root.radio-rx;
+    }
+    modem-battery := ModemBattery {
+        x: gps.x - self.width - 6px; y: gps.y;
+        width: 40px; height: gps.height;
     }
     gps := GpsStatus {
         x: parent.width - self.width; y: 9px;

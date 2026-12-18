@@ -20,7 +20,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use tracing::{debug, error, info, warn};
 use types::{Modem, RxFrame};
 
-use crate::context::AppContext;
+use crate::context::{AppContext, ModemBattery};
 
 // U9 connects the nRF UART to Lyra UART1 (TX pin 15, RX pin 16).
 const UART: &str = "/dev/ttyS1";
@@ -32,12 +32,16 @@ const SUBSCRIPTION_QUEUE: usize = 16;
 const REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 const RECONNECT_DELAY: Duration = Duration::from_secs(1);
 const GPS_FIX_TIMEOUT: Duration = Duration::from_secs(5);
+// The modem reports each reading every five seconds while the ignition is on.
+const MODEM_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub async fn start(app_context: AppContext) {
-    // Keep the fix timeout running across UART reconnects.
-    tokio::spawn(track_gps(
+    // Keep the independent reading timeouts running across UART reconnects.
+    tokio::spawn(track_radio(
         app_context.radio_events.subscribe(),
         app_context.gps_active.clone(),
+        app_context.modem_signal.clone(),
+        app_context.modem_battery.clone(),
     ));
     let mut shutdown_started = false;
     loop {
@@ -49,22 +53,46 @@ pub async fn start(app_context: AppContext) {
     }
 }
 
-async fn track_gps(mut radio: broadcast::Receiver<RxFrame>, active: watch::Sender<bool>) {
-    let mut deadline = Instant::now();
+async fn track_radio(
+    mut radio: broadcast::Receiver<RxFrame>,
+    gps: watch::Sender<bool>,
+    signal: watch::Sender<Option<u16>>,
+    battery: watch::Sender<Option<ModemBattery>>,
+) {
+    let mut gps_deadline = Instant::now();
+    let mut signal_deadline = gps_deadline;
+    let mut battery_deadline = gps_deadline;
     loop {
         tokio::select! {
             frame = radio.recv() => match frame {
                 Ok(RxFrame::Modem(Modem::GnssFix(_))) => {
-                    deadline = Instant::now() + GPS_FIX_TIMEOUT;
-                    if !*active.borrow() {
-                        active.send_replace(true);
+                    gps_deadline = Instant::now() + GPS_FIX_TIMEOUT;
+                    if !*gps.borrow() {
+                        gps.send_replace(true);
                     }
+                }
+                Ok(RxFrame::Modem(Modem::Signal(dbm))) => {
+                    signal_deadline = Instant::now() + MODEM_TIMEOUT;
+                    signal.send_replace(dbm);
+                }
+                Ok(RxFrame::Modem(Modem::Battery { voltage, low_voltage, soc, charging })) => {
+                    battery_deadline = Instant::now() + MODEM_TIMEOUT;
+                    battery.send_replace(Some(ModemBattery { voltage, low_voltage, soc, charging }));
+                }
+                Ok(RxFrame::Modem(Modem::Disconnected)) => {
+                    signal.send_replace(None);
                 }
                 Err(broadcast::error::RecvError::Closed) => break,
                 Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
             },
-            _ = sleep_until(deadline), if *active.borrow() => {
-                active.send_replace(false);
+            _ = sleep_until(gps_deadline), if *gps.borrow() => {
+                gps.send_replace(false);
+            }
+            _ = sleep_until(signal_deadline), if signal.borrow().is_some() => {
+                signal.send_replace(None);
+            }
+            _ = sleep_until(battery_deadline), if battery.borrow().is_some() => {
+                battery.send_replace(None);
             }
         }
     }
@@ -241,6 +269,59 @@ fn poweroff(shutdown_started: &mut bool) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn modem_readings_round_trip_and_expire_independently() {
+    let (radio, events) = broadcast::channel(16);
+    let (signal_tx, signal) = watch::channel(None);
+    let (battery_tx, battery) = watch::channel(None);
+    let tracker = tokio::spawn(track_radio(
+        events,
+        watch::Sender::new(false),
+        signal_tx,
+        battery_tx,
+    ));
+    let send = |reading| {
+        let message = types::RxMessage::new(RxFrame::Modem(reading));
+        let bytes = message.to_vec().unwrap();
+        radio
+            .send(types::RxMessage::from_bytes(&bytes).unwrap().frame)
+            .unwrap();
+    };
+
+    send(Modem::Signal(Some(95)));
+    send(Modem::Battery {
+        voltage: 3.8,
+        low_voltage: false,
+        soc: 57,
+        charging: true,
+    });
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(*signal.borrow(), Some(95));
+    assert_eq!(
+        *battery.borrow(),
+        Some(ModemBattery {
+            voltage: 3.8,
+            low_voltage: false,
+            soc: 57,
+            charging: true,
+        })
+    );
+
+    send(Modem::Signal(None));
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(*signal.borrow(), None);
+    assert!(battery.borrow().is_some());
+
+    send(Modem::Signal(Some(110)));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(*signal.borrow(), Some(110));
+    assert_eq!(*battery.borrow(), None);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(*signal.borrow(), None);
+    drop(radio);
+    tracker.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn gps_expires_five_seconds_after_the_last_fix() {
     async fn next_state(gps: &mut watch::Receiver<bool>) -> bool {
         timeout(Duration::from_secs(6), gps.changed())
@@ -252,7 +333,12 @@ async fn gps_expires_five_seconds_after_the_last_fix() {
 
     let (radio, events) = broadcast::channel(16);
     let (active, mut gps) = watch::channel(false);
-    let tracker = tokio::spawn(track_gps(events, active));
+    let tracker = tokio::spawn(track_radio(
+        events,
+        active,
+        watch::Sender::new(None),
+        watch::Sender::new(None),
+    ));
     let fix = RxFrame::Modem(Modem::GnssFix(types::GnssFix {
         latitude: 0.0,
         longitude: 0.0,

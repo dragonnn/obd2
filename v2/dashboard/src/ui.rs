@@ -201,11 +201,31 @@ pub fn bind_logs_to_ui(logs: crate::logging::LogBuffer, ui: &AppWindow) {
     });
 }
 
+// Signal carries the magnitude of a negative LTE RSRP reading.
+fn signal_strength(dbm: Option<u16>) -> i32 {
+    match dbm {
+        Some(0..=85) => 5,
+        Some(86..=95) => 4,
+        Some(96..=105) => 3,
+        Some(106..=115) => 2,
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+#[test]
+fn stronger_lte_signals_light_more_bars() {
+    let readings = [None, Some(120), Some(115), Some(105), Some(95), Some(85)];
+    assert_eq!(readings.map(signal_strength), [0, 1, 2, 3, 4, 5]);
+}
+
 pub fn bind_radio_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
     let weak = ui.as_weak();
     let mut tx = ctx.radio_tx.subscribe();
     let mut rx = ctx.radio_rx.subscribe();
     let mut gps = ctx.gps_active.subscribe();
+    let mut signal = ctx.modem_signal.subscribe();
+    let mut battery = ctx.modem_battery.subscribe();
     slint::spawn_local(async move {
         loop {
             // Apply current values before waiting, including activity during startup.
@@ -213,6 +233,12 @@ pub fn bind_radio_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<(
                 ui.set_radio_tx(*tx.borrow_and_update());
                 ui.set_radio_rx(*rx.borrow_and_update());
                 ui.set_gps_active(*gps.borrow_and_update());
+                let modem = ui.global::<crate::ModemStatus>();
+                modem.set_strength(signal_strength(*signal.borrow_and_update()));
+                let reading = *battery.borrow_and_update();
+                modem.set_battery_percent(reading.map_or(-1, |b| i32::from(b.soc.min(100))));
+                modem.set_charging(reading.is_some_and(|b| b.charging));
+                modem.set_low_voltage(reading.is_some_and(|b| b.low_voltage));
             } else {
                 break;
             }
@@ -220,6 +246,8 @@ pub fn bind_radio_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<(
                 result = tx.changed() => result,
                 result = rx.changed() => result,
                 result = gps.changed() => result,
+                result = signal.changed() => result,
+                result = battery.changed() => result,
             };
             if changed.is_err() {
                 break;
