@@ -2,11 +2,28 @@ import { SettingsColors } from "settings-colors.slint";
 import { IconDisplay, IconSet } from "../icons.slint";
 import { PasswordKeyboard, WifiButton } from "wifi-controls.slint";
 
-struct Network {
+export struct Network {
     name: string,
     strength: int,
     saved: bool,
     auto-connect: bool,
+    open: bool,
+}
+
+export global Wifi {
+    in-out property <[Network]> networks;
+    in-out property <int> selected: -1;
+    in property <string> connected;
+    in property <string> connecting;
+    in property <string> ip-address;
+    in property <string> error;
+    in property <bool> scanning;
+    in property <bool> available;
+    callback menu(bool);
+    callback scan();
+    callback connect(string, [string]);
+    callback forget(string);
+    callback auto-connect(string, bool);
 }
 
 component NetworkRow inherits Rectangle {
@@ -25,7 +42,8 @@ component NetworkRow inherits Rectangle {
         x: 15px;
         size: 29px;
         icon: root.network.strength >= 3 ? IconSet.Wifi
-            : root.network.strength == 2 ? IconSet.WifiHigh : IconSet.WifiLow;
+            : root.network.strength == 2 ? IconSet.WifiHigh
+            : root.network.strength == 1 ? IconSet.WifiLow : IconSet.WifiOff;
         stroke: root.connected ? SettingsColors.gold : #f2f4f3;
     }
     Text {
@@ -56,7 +74,8 @@ component SavedNetwork inherits Rectangle {
     callback forget();
     callback toggle-auto-connect();
     private property <bool> confirming;
-    changed network => { root.confirming = false; }
+    private property <string> ssid: root.network.name;
+    changed ssid => { root.confirming = false; }
 
     VerticalLayout {
         padding-left: 32px;
@@ -78,7 +97,8 @@ component SavedNetwork inherits Rectangle {
                 color: #f2f4f3;
             }
             Text {
-                text: "Saved";
+                text: root.connected ? (Wifi.ip-address == "" ? "Getting IP…" : Wifi.ip-address)
+                    : root.network.saved ? "Saved" : "Open";
                 font-size: 20px;
                 vertical-alignment: center;
                 color: #aeb8bd;
@@ -93,7 +113,7 @@ component SavedNetwork inherits Rectangle {
                 font-size: 23px;
                 vertical-alignment: center;
             }
-            if !root.confirming: Rectangle {
+            if root.network.saved && !root.confirming: Rectangle {
                 Text {
                     x: 0px;
                     text: "Auto-connect";
@@ -123,6 +143,7 @@ component SavedNetwork inherits Rectangle {
                     }
                 }
                 TouchArea {
+                    enabled: Wifi.connecting == "";
                     clicked => { root.toggle-auto-connect(); }
                 }
             }
@@ -132,7 +153,8 @@ component SavedNetwork inherits Rectangle {
             height: 66px;
             spacing: 16px;
 
-            WifiButton {
+            if root.network.saved: WifiButton {
+                enabled: Wifi.connecting == "";
                 label: root.confirming ? "Cancel" : "Forget";
                 foreground: root.confirming ? #f2f4f3 : #ffaaa0;
                 clicked => { root.confirming = !root.confirming; }
@@ -141,7 +163,7 @@ component SavedNetwork inherits Rectangle {
                 primary: !root.confirming;
                 foreground: root.confirming ? #ffaaa0 : root.connected ? SettingsColors.gold : SettingsColors.on-gold;
                 label: root.confirming ? "Forget" : root.connected ? "Connected" : "Connect";
-                enabled: root.confirming || !root.connected;
+                enabled: Wifi.connecting == "" && (root.confirming || !root.connected);
                 clicked => {
                     if root.confirming { root.forget(); }
                     else { root.connect(); }
@@ -154,18 +176,8 @@ component SavedNetwork inherits Rectangle {
 export component NetworkSettings inherits Rectangle {
     callback back();
 
-    // UI preview only. No scan, credentials or changes to the device's Wi-Fi.
-    private property <[Network]> networks: [
-        { name: "Home Wi-Fi", strength: 3, saved: true, auto-connect: true },
-        { name: "Phone hotspot", strength: 3, saved: false, auto-connect: false },
-        { name: "Garage", strength: 2, saved: true, auto-connect: false },
-        { name: "Guest Wi-Fi", strength: 2, saved: false, auto-connect: false },
-        { name: "Studio", strength: 1, saved: false, auto-connect: false },
-        { name: "Coffee House", strength: 1, saved: false, auto-connect: false },
-    ];
-    private property <int> selected: 0;
-    private property <int> connected: 0;
-    private property <Network> current: root.networks[root.selected];
+    private property <Network> current: Wifi.networks[Wifi.selected];
+    changed visible => { Wifi.menu(root.visible); }
 
     sidebar := Rectangle {
         x: 0px;
@@ -184,34 +196,46 @@ export component NetworkSettings inherits Rectangle {
                 x: 56px;
                 y: 3px;
                 height: 22px;
-                text: root.connected >= 0 ? "Connected to" : "Wi-Fi";
-                color: #aeb8bd;
+                width: parent.width - self.x - 54px;
+                overflow: elide;
+                text: !Wifi.available ? "Wi-Fi" : Wifi.error != "" ? Wifi.error : Wifi.connecting != "" ? "Connecting to"
+                    : Wifi.connected != "" ? "Connected to" : "Wi-Fi";
+                color: Wifi.available && Wifi.error != "" ? #ffaaa0 : #aeb8bd;
                 font-size: 17px;
                 vertical-alignment: center;
             }
             Text {
                 x: 56px;
                 y: 24px;
-                width: parent.width - self.x - 12px;
+                width: parent.width - self.x - 54px;
                 height: 30px;
-                text: root.connected >= 0 ? root.networks[root.connected].name : "Not connected";
-                color: root.connected >= 0 ? SettingsColors.gold : #f2f4f3;
+                text: Wifi.connecting != "" ? Wifi.connecting : Wifi.connected != "" ? Wifi.connected
+                    : Wifi.available ? "Not connected" : Wifi.error != "" ? Wifi.error : "Unavailable";
+                color: Wifi.connected != "" ? SettingsColors.gold : #f2f4f3;
                 font-size: 21px;
                 font-weight: 600;
                 overflow: elide;
                 vertical-alignment: center;
             }
-            Text {
-                y: 3px;
-                height: 22px;
-                width: parent.width - 32px;
-                text: "Demo";
-                color: #aeb8bd;
-                font-size: 17px;
-                horizontal-alignment: right;
-                vertical-alignment: center;
+            back-touch := TouchArea {
+                x: 0px;
+                width: parent.width - 54px;
+                clicked => { root.back(); }
             }
-            back-touch := TouchArea { clicked => { root.back(); } }
+            Rectangle {
+                x: parent.width - self.width;
+                width: 54px;
+                background: refresh.pressed ? #263139 : transparent;
+                IconDisplay {
+                    icon: IconSet.RefreshCw;
+                    size: 25px;
+                    stroke: Wifi.scanning ? SettingsColors.gold : #aeb8bd;
+                }
+                refresh := TouchArea {
+                    enabled: Wifi.available && !Wifi.scanning && Wifi.connecting == "";
+                    clicked => { Wifi.scan(); }
+                }
+            }
         }
 
         list := Flickable {
@@ -219,15 +243,15 @@ export component NetworkSettings inherits Rectangle {
             y: status.height;
             height: parent.height - self.y;
             content-width: self.width;
-            content-height: root.networks.length * self.row-height;
-            for network[i] in root.networks: NetworkRow {
+            content-height: Wifi.networks.length * self.row-height;
+            for network[i] in Wifi.networks: NetworkRow {
                 y: i * self.height;
                 width: sidebar.width;
                 height: list.row-height;
                 network: network;
-                selected: root.selected == i;
-                connected: root.connected == i;
-                clicked => { root.selected = i; }
+                selected: Wifi.selected == i;
+                connected: Wifi.connected == network.name;
+                clicked => { Wifi.selected = i; }
             }
         }
         Rectangle {
@@ -247,26 +271,22 @@ export component NetworkSettings inherits Rectangle {
     Rectangle {
         x: sidebar.width;
         width: root.width - self.x;
-        if root.visible && root.current.saved: SavedNetwork {
-            network: root.current;
-            connected: root.selected == root.connected;
-            connect => { root.connected = root.selected; }
-            toggle-auto-connect => {
-                root.networks[root.selected].auto-connect = !root.current.auto-connect;
-            }
-            forget => {
-                if root.selected == root.connected { root.connected = -1; }
-                root.networks[root.selected].saved = false;
-                root.networks[root.selected].auto-connect = false;
-            }
+        if Wifi.selected < 0: Text {
+            text: !Wifi.available ? "Waiting for Wi-Fi" : Wifi.scanning ? "Scanning…" : "No networks found";
+            color: #aeb8bd;
+            font-size: 22px;
         }
-        if root.visible && !root.current.saved: PasswordKeyboard {
+        if root.visible && Wifi.selected >= 0 && (root.current.saved || root.current.open): SavedNetwork {
+            network: root.current;
+            connected: root.current.name == Wifi.connected;
+            connect => { Wifi.connect(root.current.name, []); }
+            toggle-auto-connect => { Wifi.auto-connect(root.current.name, !root.current.auto-connect); }
+            forget => { Wifi.forget(root.current.name); }
+        }
+        if root.visible && Wifi.selected >= 0 && !root.current.saved && !root.current.open: PasswordKeyboard {
             network-name: root.current.name;
-            confirmed => {
-                root.networks[root.selected].saved = true;
-                root.networks[root.selected].auto-connect = true;
-                root.connected = root.selected;
-            }
+            busy: Wifi.connecting != "";
+            confirmed(chars) => { Wifi.connect(root.current.name, chars); }
         }
     }
 }

@@ -1,98 +1,471 @@
-use std::fs;
-use std::process::Command;
-use std::{thread, time::Duration};
+//! One statechart owns the station, saved profiles and DHCP lease. Slint sends
+//! commands by SSID and observes the latest snapshot on the event loop.
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::time::Duration;
 
-pub fn start_debug_wifi_in_background() {
-    thread::spawn(|| {
-        eprintln!("debug Wi-Fi: delaying setup for 5 seconds");
-        thread::sleep(Duration::from_secs(5));
-        start_debug_wifi();
-    });
+use hsmc::statechart;
+use tokio::sync::{broadcast, watch};
+use tokio::time::timeout;
+use wifi_ctrl::sta::{self, Broadcast, ScanResults};
+
+use crate::prelude::*;
+
+mod board;
+mod profiles;
+mod supplicant;
+use profiles::{Profile, Profiles};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+type Scan = Pin<Box<dyn Future<Output = Option<ScanResults>> + Send + Sync>>;
+
+const RETRY: Duration = Duration::from_secs(5);
+const SCAN_INTERVAL: Duration = Duration::from_secs(15);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Link {
+    #[default]
+    Unavailable,
+    Disconnected,
+    Connecting(String),
+    Connected(String),
 }
 
-#[cfg(not(feature = "board-kms"))]
-fn start_debug_wifi() {}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Network {
+    pub ssid: String,
+    pub signal_dbm: Option<isize>,
+    pub saved: bool,
+    pub auto_connect: bool,
+    pub open: bool,
+}
 
-#[cfg(feature = "board-kms")]
-fn start_debug_wifi() {
-    eprintln!("debug Wi-Fi: starting setup before Slint");
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WifiSnapshot {
+    pub link: Link,
+    pub signal_dbm: Option<isize>,
+    pub ip_address: Option<String>,
+    pub scanning: bool,
+    pub networks: Vec<Network>,
+    pub error: Option<&'static str>,
+}
 
-    let run = |program: &str, args: &[&str]| {
-        eprintln!("debug Wi-Fi: running {} {:?}", program, args);
-        match Command::new(program).args(args).status() {
-            Ok(status) => {
-                eprintln!("debug Wi-Fi: {} exited with {}", program, status);
-                status.success()
+#[derive(Clone)]
+pub enum WifiEvent {
+    Menu(bool),
+    Scan,
+    Connect {
+        ssid: String,
+        password: Option<String>,
+    },
+    Forget(String),
+    AutoConnect {
+        ssid: String,
+        enabled: bool,
+    },
+    Scanned(Option<ScanResults>),
+    Refresh,
+    Selected,
+    Linked,
+    Lost,
+    Rejected,
+    Missing,
+    Fault,
+}
+
+pub struct WifiContext {
+    client: sta::RequestClient,
+    notifications: sta::BroadcastReceiver,
+    updates: watch::Sender<WifiSnapshot>,
+    snapshot: WifiSnapshot,
+    path: PathBuf,
+    profiles: Profiles,
+    ids: HashMap<String, usize>,
+    pending: Option<Profile>,
+    visible: bool,
+    scan: Option<Scan>,
+    nearby: ScanResults,
+    dhcp: Option<board::Dhcp>,
+}
+
+statechart! {
+    WifiState {
+        context: WifiContext;
+        events: WifiEvent;
+        default(Monitoring);
+        terminate(Fault);
+
+        state Monitoring {
+            default(Starting);
+            during: next_notification(notifications, scan);
+            on(Menu(open: bool)) => menu;
+            on(Scan) => scan_now;
+            on(every SCAN_INTERVAL) => scan_now;
+            on(Scanned(results: Option<ScanResults>)) => scanned;
+            on(Connect { ssid: String, password: Option<String> }) => connect;
+            on(Forget(ssid: String)) => forget;
+            on(AutoConnect { ssid: String, enabled: bool }) => auto_connect;
+            on(Refresh) => refresh;
+            on(Selected) => Connecting;
+            on(Linked) => Connected;
+            on(Lost) => Disconnected;
+
+            state Starting {
+                entry: probe;
+            }
+            state Disconnected {
+                entry: on_enter;
+                on(every Duration::from_secs(3)) => poll;
+            }
+            state Connecting {
+                entry: on_enter;
+                on(every Duration::from_secs(1)) => poll;
+                on(Rejected) => wrong_password, Disconnected;
+                on(Missing) => network_missing, Disconnected;
+                on(after CONNECT_TIMEOUT) => timed_out, Disconnected;
+            }
+            state Connected {
+                entry: on_enter;
+                exit: on_exit;
+                on(every Duration::from_secs(5)) => poll;
+            }
+        }
+    }
+}
+
+// HSMC cancels and re-polls during activities on each dispatch. Keep the
+// in-flight scan in the context so a status event never restarts it.
+async fn next_notification(rx: &mut sta::BroadcastReceiver, scan: &mut Option<Scan>) -> WifiEvent {
+    loop {
+        tokio::select! {
+            result = async { scan.as_mut().unwrap().await }, if scan.is_some() => {
+                *scan = None;
+                return WifiEvent::Scanned(result);
+            }
+            event = rx.recv() => return match event {
+                Ok(Broadcast::WrongPsk) => WifiEvent::Rejected,
+                Ok(Broadcast::NetworkNotFound) => WifiEvent::Missing,
+                Ok(Broadcast::Ready | Broadcast::Unknown(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => WifiEvent::Fault,
+                _ => WifiEvent::Refresh,
+            }
+        }
+    }
+}
+
+impl WifiContext {
+    fn publish(&mut self) {
+        self.snapshot.networks = self.networks();
+        self.snapshot.scanning = self.scan.is_some();
+        self.updates.send_if_modified(|previous| {
+            if *previous == self.snapshot {
+                return false;
+            }
+            previous.clone_from(&self.snapshot);
+            true
+        });
+    }
+
+    fn begin_scan(&mut self) {
+        if !self.visible || self.scan.is_some() || self.pending.is_some() {
+            return;
+        }
+        let client = self.client.clone();
+        self.scan = Some(Box::pin(async move {
+            timeout(Duration::from_secs(10), client.get_scan())
+                .await
+                .ok()?
+                .ok()
+        }));
+        self.publish();
+    }
+
+    async fn save(&mut self, next: Profiles) -> bool {
+        // sync_all on a removable card can block other dashboard tasks.
+        let path = self.path.clone();
+        let write = tokio::task::spawn_blocking(move || next.save(&path).map(|()| next));
+        let result = write.await.map_err(std::io::Error::other).and_then(|r| r);
+        match result {
+            Ok(profiles) => {
+                self.profiles = profiles;
+                self.snapshot.error = None;
+                true
             }
             Err(error) => {
-                eprintln!("debug Wi-Fi: {} failed: {}", program, error);
+                warn!(%error, "Cannot save Wi-Fi settings");
+                self.snapshot.error = Some("Save failed");
+                self.publish();
                 false
             }
         }
-    };
-
-    // The AIC driver is built as an out-of-tree module and depends on the
-    // mac80211/cfg80211 stack. Because this debug path uses direct insmod,
-    // load that dependency chain explicitly instead of relying on modprobe.
-    // The rfkill write is harmless when this board exposes no rfkill entry.
-    let _ = fs::write("/sys/class/rfkill/rfkill0/state", "1");
-    run(
-        "/sbin/insmod",
-        &["/usr/lib/modules/6.1.99/kernel/lib/crypto/libarc4.ko"],
-    );
-    run(
-        "/sbin/insmod",
-        &["/usr/lib/modules/6.1.99/kernel/net/wireless/cfg80211.ko"],
-    );
-    run(
-        "/sbin/insmod",
-        &["/usr/lib/modules/6.1.99/kernel/net/mac80211/mac80211.ko"],
-    );
-    run("/sbin/insmod", &["/usr/lib/modules/aic_load_fw.ko"]);
-    run("/sbin/insmod", &["/usr/lib/modules/aic8800_fdrv.ko"]);
-
-    let config = r#"ctrl_interface=/run/wpa_supplicant
-update_config=0
-country=PL
-
-network={
-    ssid="dragonn2"
-    psk="Twb3MRYd"
-    key_mgmt=WPA-PSK
+    }
 }
-"#;
-    if fs::write("/run/wpa_supplicant-debug.conf", config).is_err() {
-        eprintln!("debug Wi-Fi: cannot write wpa_supplicant configuration");
-        return;
+
+impl WifiStateMonitoringActions for WifiStateActionContext<'_> {
+    async fn menu(&mut self, open: bool) {
+        self.visible = open;
+        self.begin_scan();
     }
 
-    let mut wlan_ready = false;
-    for _ in 0..60 {
-        if run("/sbin/ip", &["link", "show", "wlan0"]) {
-            wlan_ready = true;
-            break;
+    async fn scan_now(&mut self) {
+        self.begin_scan();
+    }
+
+    async fn scanned(&mut self, results: Option<ScanResults>) {
+        if let Some(results) = results {
+            self.nearby = results;
+            if self.snapshot.error == Some("Scan failed") {
+                self.snapshot.error = None;
+            }
+        } else {
+            self.snapshot.error = Some("Scan failed");
         }
-        thread::sleep(Duration::from_millis(250));
+        self.publish();
     }
-    if !wlan_ready {
-        eprintln!("debug Wi-Fi: wlan0 did not appear; continuing to Slint");
+
+    async fn connect(&mut self, ssid: String, password: Option<String>) {
+        if self.pending.is_some()
+            || matches!(&self.snapshot.link, Link::Connected(name) if name == &ssid)
+        {
+            return;
+        }
+        let profile = self.profiles.get(&ssid).cloned().unwrap_or(Profile {
+            ssid,
+            password,
+            auto_connect: true,
+        });
+        if !profile.valid() {
+            self.snapshot.error = Some("Invalid password");
+            self.publish();
+        } else if let Err(error) = self.select(&profile).await {
+            warn!(%error, "Could not select Wi-Fi network");
+            self.snapshot.error = Some("Connect failed");
+            self.publish();
+        } else {
+            self.pending = Some(profile);
+            self.emit_or_panic(WifiEvent::Selected);
+        }
+    }
+
+    async fn forget(&mut self, ssid: String) {
+        if self.pending.is_some() {
+            return;
+        }
+        let mut next = self.profiles.clone();
+        next.networks.retain(|p| p.ssid != ssid);
+        if self.save(next).await {
+            if let Some(id) = self.ids.remove(&ssid)
+                && self.client.remove_network(id).await.is_err()
+            {
+                self.emit_or_panic(WifiEvent::Fault);
+            }
+            self.publish();
+            self.emit_or_panic(WifiEvent::Refresh);
+        }
+    }
+
+    async fn auto_connect(&mut self, ssid: String, enabled: bool) {
+        if self.pending.is_some() {
+            return;
+        }
+        let mut next = self.profiles.clone();
+        if let Some(p) = next.networks.iter_mut().find(|p| p.ssid == ssid) {
+            p.auto_connect = enabled;
+            if self.save(next).await {
+                self.apply_policy().await;
+            }
+        }
+    }
+
+    async fn refresh(&mut self) {
+        match self.poll_status().await {
+            Ok(Some(event)) => self.emit_or_panic(event),
+            Ok(None) => self.publish(),
+            Err(error) => {
+                warn!(%error, "Wi-Fi status failed");
+                self.emit_or_panic(WifiEvent::Fault);
+            }
+        }
+    }
+}
+
+impl WifiStateActionContext<'_> {
+    async fn apply_policy(&mut self) {
+        if let Err(error) = self.restore_auto_connect().await {
+            warn!(%error, "Failed to restore Wi-Fi profiles");
+            self.emit_or_panic(WifiEvent::Fault);
+        }
+        self.publish();
+    }
+}
+
+impl WifiStateStartingActions for WifiStateActionContext<'_> {
+    async fn probe(&mut self) {
+        self.emit_or_panic(WifiEvent::Refresh);
+        self.begin_scan();
+    }
+}
+
+impl WifiStateDisconnectedActions for WifiStateActionContext<'_> {
+    async fn on_enter(&mut self) {
+        self.snapshot.link = Link::Disconnected;
+        if let Some(profile) = self.pending.take()
+            && self.profiles.get(&profile.ssid).is_none()
+            && let Some(id) = self.ids.remove(&profile.ssid)
+            && self.client.remove_network(id).await.is_err()
+        {
+            self.emit_or_panic(WifiEvent::Fault);
+            return;
+        }
+        self.apply_policy().await;
+        self.begin_scan();
+    }
+
+    async fn poll(&mut self) {
+        self.emit_or_panic(WifiEvent::Refresh);
+    }
+}
+
+impl WifiStateConnectingActions for WifiStateActionContext<'_> {
+    async fn on_enter(&mut self) {
+        self.snapshot.link = Link::Connecting(self.pending.as_ref().unwrap().ssid.clone());
+        self.snapshot.error = None;
+        self.publish();
+    }
+    async fn poll(&mut self) {
+        self.emit_or_panic(WifiEvent::Refresh);
+    }
+    async fn wrong_password(&mut self) {
+        self.snapshot.error = Some("Wrong password");
+    }
+    async fn network_missing(&mut self) {
+        self.snapshot.error = Some("Out of range");
+    }
+    async fn timed_out(&mut self) {
+        self.snapshot.error = Some("Connect timeout");
+    }
+}
+
+impl WifiStateConnectedActions for WifiStateActionContext<'_> {
+    async fn on_enter(&mut self) {
+        if let Some(profile) = self.pending.take()
+            && self.profiles.get(&profile.ssid).is_none()
+        {
+            let mut next = self.profiles.clone();
+            next.networks.push(profile.clone());
+            if !self.save(next).await {
+                // Keep the working connection manageable for this session.
+                // A later successful settings write persists the profile.
+                self.profiles.networks.push(profile);
+            }
+        }
+        self.ensure_dhcp();
+        self.apply_policy().await;
+    }
+    async fn poll(&mut self) {
+        self.ensure_dhcp();
+        self.emit_or_panic(WifiEvent::Refresh);
+    }
+    async fn on_exit(&mut self) {
+        self.snapshot.ip_address = None;
+        self.snapshot.signal_dbm = None;
+        if let Some(dhcp) = &mut self.dhcp
+            && let Err(error) = dhcp.stop().await
+        {
+            warn!(%error, "Stopping Wi-Fi DHCP failed");
+        }
+    }
+}
+
+pub async fn start(ctx: AppContext, mut requests: mpsc::UnboundedReceiver<WifiEvent>) {
+    if !cfg!(feature = "board-kms") {
         return;
     }
-
-    run("/sbin/ip", &["link", "set", "wlan0", "up"]);
-    run(
-        "/usr/sbin/wpa_supplicant",
-        &["-B", "-i", "wlan0", "-c", "/run/wpa_supplicant-debug.conf"],
-    );
-    thread::sleep(Duration::from_secs(3));
-    run("/sbin/ip", &["addr", "flush", "dev", "wlan0"]);
-    run(
-        "/sbin/ip",
-        &["addr", "add", "192.168.89.107/21", "dev", "wlan0"],
-    );
-    run("/sbin/ip", &["link", "set", "wlan0", "up"]);
-
-    // S50sshd is retained in the image by the Buildroot OpenSSH package.
-    run("/etc/init.d/S50sshd", &["start"]);
-    eprintln!("debug Wi-Fi: setup finished; continuing to Slint");
+    let mut visible = false;
+    loop {
+        let path = PathBuf::from(profiles::PATH);
+        let reason = match Profiles::load(&path) {
+            Ok(profiles) => {
+                if let Err(error) = board::start_supplicant().await {
+                    warn!(%error, "Could not start Wi-Fi");
+                } else if let Err(error) = serve(
+                    board::SOCKET,
+                    path,
+                    profiles,
+                    ctx.wifi_updates.clone(),
+                    &mut requests,
+                    &mut visible,
+                    Some(board::Dhcp::default()),
+                )
+                .await
+                {
+                    warn!(%error, "Wi-Fi service stopped");
+                }
+                "Wi-Fi unavailable"
+            }
+            Err(error) => {
+                warn!(%error, "Cannot read Wi-Fi profiles");
+                "Check wifi.json"
+            }
+        };
+        ctx.wifi_updates.send_replace(WifiSnapshot {
+            error: Some(reason),
+            ..Default::default()
+        });
+        tokio::time::sleep(RETRY).await;
+    }
 }
+
+async fn serve(
+    socket: &str,
+    path: PathBuf,
+    profiles: Profiles,
+    updates: watch::Sender<WifiSnapshot>,
+    requests: &mut mpsc::UnboundedReceiver<WifiEvent>,
+    visible: &mut bool,
+    dhcp: Option<board::Dhcp>,
+) -> Result<()> {
+    let mut setup = sta::WifiSetup::new();
+    setup.set_socket_path(socket);
+    let mut ctx = WifiContext {
+        client: setup.get_request_client(),
+        notifications: setup.get_broadcast_receiver(),
+        updates,
+        path,
+        profiles,
+        dhcp,
+        visible: *visible,
+        ids: HashMap::new(),
+        snapshot: WifiSnapshot::default(),
+        nearby: Default::default(),
+        pending: None,
+        scan: None,
+    };
+    let mut station = setup.complete();
+    let run = async {
+        timeout(Duration::from_secs(10), ctx.initialize()).await??;
+        let mut machine = WifiState::new(ctx);
+        let sender = machine.sender();
+        let run = machine.run();
+        tokio::pin!(run);
+        loop {
+            tokio::select! {
+                result = &mut run => return Ok(result?),
+                request = requests.recv() => {
+                    let Some(request) = request else { return Ok(()); };
+                    if let WifiEvent::Menu(open) = request { *visible = open; }
+                    sender.send(request)?;
+                }
+            }
+        }
+    };
+    tokio::select! {
+        result = station.run() => Ok(result?),
+        result = run => result,
+    }
+}
+
+#[cfg(test)]
+mod tests;

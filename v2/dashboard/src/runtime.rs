@@ -9,20 +9,22 @@ use tokio::runtime::{Builder, Runtime};
 use tracing::info;
 
 use crate::can::obd2;
-use crate::can::obd2::Obd2Event;
+use crate::context::AppContextHandles;
 use crate::rpc;
+use crate::wifi;
 
 use crate::prelude::*;
 
 pub fn start(
     app_context: AppContext,
-    obd2_pids_events: mpsc::UnboundedReceiver<Obd2Event>,
+    handles: AppContextHandles,
 ) -> Result<Runtime, Box<dyn Error>> {
     let runtime = Builder::new_multi_thread().enable_all().build()?;
 
     runtime.spawn(async move {
         tokio::spawn(rpc::start(app_context.clone()));
-        tokio::spawn(obd2::start(app_context, obd2_pids_events));
+        tokio::spawn(obd2::start(app_context.clone(), handles.obd2_pids_events));
+        tokio::spawn(wifi::start(app_context, handles.wifi_events));
     });
     info!("tokio runtime started");
 

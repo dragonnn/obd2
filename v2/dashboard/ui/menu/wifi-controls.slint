@@ -40,7 +40,8 @@ export component WifiButton inherits Rectangle {
 
 export component PasswordKeyboard inherits Rectangle {
     in property <string> network-name;
-    callback confirmed();
+    in property <bool> busy;
+    callback confirmed([string]);
 
     // Only the on-screen keys edit this temporary, unmasked entry.
     private property <[string]> characters: [];
@@ -65,7 +66,7 @@ export component PasswordKeyboard inherits Rectangle {
     }
 
     function enter(value: string) {
-        root.characters.push(value);
+        if root.characters.length < 64 { root.characters.push(value); }
         if !root.symbols { root.shifted = false; }
     }
 
@@ -180,9 +181,9 @@ export component PasswordKeyboard inherits Rectangle {
                 width: 150px;
                 primary: true;
                 label: "Connect";
-                enabled: root.characters.length > 0;
+                enabled: !root.busy && root.characters.length > 0;
                 foreground: self.enabled ? SettingsColors.on-gold : #aeb8bd;
-                clicked => { root.confirmed(); }
+                clicked => { root.confirmed(root.characters); }
             }
         }
     }

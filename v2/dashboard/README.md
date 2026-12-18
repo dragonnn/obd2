@@ -63,3 +63,42 @@ The coordinate and contact-state checks can also run on the host:
 rustc --edition 2024 --test src/touch_state.rs -o /tmp/touch-state-test
 /tmp/touch-state-test
 ```
+
+## Lyra Wi-Fi
+
+The `board-kms` build manages `wlan0` over the wpa_supplicant control socket
+at `/run/wpa_supplicant/wlan0`. It starts the supplicant if needed and uses
+BusyBox `udhcpc` for DHCP on every connection. The desktop build leaves the
+host's networking alone.
+
+Open **Settings → Network** to scan. The list refreshes every 15 seconds
+while open. Tap the refresh icon for another scan. Saved networks remain
+available to manage when out of range. The connected network's detail
+panel shows the current DHCP address. Use that address for SSH deployments
+or reserve a stable lease on the router.
+
+The dashboard reads `/mnt/sdcard/wifi.json` at startup. A missing file starts
+with an empty list. Connecting successfully to a new network creates the
+file. To preconfigure the board, use this format with your own values.
+
+```json
+{
+  "networks": [
+    { "ssid": "Home", "password": "replace-this", "auto_connect": true },
+    { "ssid": "Guest", "password": null, "auto_connect": false }
+  ]
+}
+```
+
+Use one entry per SSID. A null password specifies an open network.
+Secured networks use WPA-PSK. Auto-connect defaults to true. Switching it
+off keeps the active connection until the link drops. Changes are saved
+by atomic replacement with owner-only permissions (0600). Passwords are
+stored as plain text on the card. Invalid files are left untouched and
+retried after five seconds.
+
+The HSMC machine listens for supplicant events and polls status every
+three seconds when disconnected, every second during a manual connection
+attempt, and every five seconds when connected. Other dashboard components
+can subscribe with `app_context.wifi_updates.subscribe()` to receive the
+latest link state, SSID, RSSI, IP address, scan results and errors.

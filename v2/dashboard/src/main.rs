@@ -24,14 +24,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     // and the plain threads below, is traced from the start.
     tracing::subscriber::set_global_default(logging::subscriber())?;
 
-    let (app_context, context::AppContextHandles { obd2_pids_events }) = context::AppContext::new();
+    let (app_context, handles) = context::AppContext::new();
 
     // Keep the runtime alive for the whole UI session; dropping it aborts RPC.
-    let _runtime = runtime::start(app_context.clone(), obd2_pids_events)?;
+    let _runtime = runtime::start(app_context.clone(), handles)?;
 
     board::configure_backend();
     board::touch_install();
-    wifi::start_debug_wifi_in_background();
     let ui = AppWindow::new()?;
     ui.set_brightness(board::read_brightness());
 
@@ -70,6 +69,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // Keep the feed future alive until the end of the UI session.
     let _ui_feed = ui::bind_obd2_to_ui(app_context.clone(), &ui);
+    let _wifi_feed = ui::bind_wifi_to_ui(&app_context, &ui);
 
     ui.run()?;
 

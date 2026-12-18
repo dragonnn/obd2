@@ -5,11 +5,14 @@ use tokio::sync::{Mutex, broadcast, mpsc, watch};
 use types::{Pid, PidKind, RxFrame};
 
 use crate::can::obd2::{Obd2Event, Obd2PidSets};
+use crate::wifi::{WifiEvent, WifiSnapshot};
 
 const OBD2_PID_UPDATE_QUEUE: usize = 32;
 
 #[derive(Clone)]
 pub struct AppContext {
+    pub wifi_events: mpsc::UnboundedSender<WifiEvent>,
+    pub wifi_updates: watch::Sender<WifiSnapshot>,
     pub obd2_pids: Arc<DashSet<Pid>>,
     obd2_pids_refreshed: watch::Sender<()>,
     pub radio_events: broadcast::Sender<RxFrame>,
@@ -21,6 +24,7 @@ pub struct AppContext {
 }
 
 pub struct AppContextHandles {
+    pub wifi_events: mpsc::UnboundedReceiver<WifiEvent>,
     pub obd2_pids_events: mpsc::UnboundedReceiver<Obd2Event>,
 }
 
@@ -32,12 +36,17 @@ impl AppContext {
 
         let (obd2_pids_events_tx, obd2_pids_events_rx) = mpsc::unbounded_channel();
 
+        let (wifi_events, wifi_rx) = mpsc::unbounded_channel();
+        let (wifi_updates, _) = watch::channel(WifiSnapshot::default());
         let handles = AppContextHandles {
+            wifi_events: wifi_rx,
             obd2_pids_events: obd2_pids_events_rx,
         };
 
         (
             Self {
+                wifi_events,
+                wifi_updates,
                 obd2_pids: Arc::new(DashSet::new()),
                 obd2_pids_refreshed,
                 radio_events,

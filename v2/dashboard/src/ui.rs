@@ -189,3 +189,91 @@ fn apply(ui: &AppWindow, pid: &Pid, state: &mut UiState) {
         | Pid::OnBoardChargerPid(_) => {}
     }
 }
+
+pub fn bind_wifi_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
+    use crate::wifi::{Link, WifiEvent};
+    use crate::{Network, Wifi};
+
+    let wifi = ui.global::<Wifi>();
+    let tx = ctx.wifi_events.clone();
+    wifi.on_menu(move |open| {
+        let _ = tx.send(WifiEvent::Menu(open));
+    });
+    let tx = ctx.wifi_events.clone();
+    wifi.on_scan(move || {
+        let _ = tx.send(WifiEvent::Scan);
+    });
+    let tx = ctx.wifi_events.clone();
+    wifi.on_connect(move |name, chars| {
+        let password = (chars.row_count() > 0)
+            .then(|| chars.iter().map(|ch| ch.to_string()).collect::<String>());
+        let _ = tx.send(WifiEvent::Connect {
+            ssid: name.to_string(),
+            password,
+        });
+    });
+    let tx = ctx.wifi_events.clone();
+    wifi.on_forget(move |name| {
+        let _ = tx.send(WifiEvent::Forget(name.to_string()));
+    });
+    let tx = ctx.wifi_events.clone();
+    wifi.on_auto_connect(move |name, enabled| {
+        let _ = tx.send(WifiEvent::AutoConnect {
+            ssid: name.to_string(),
+            enabled,
+        });
+    });
+
+    let weak = ui.as_weak();
+    let mut updates = ctx.wifi_updates.subscribe();
+    updates.mark_changed();
+    slint::spawn_local(async move {
+        while updates.changed().await.is_ok() {
+            let Some(ui) = weak.upgrade() else { break };
+            let wifi = ui.global::<Wifi>();
+            let update = updates.borrow_and_update().clone();
+            let (connected, connecting) = match &update.link {
+                Link::Connected(ssid) => (ssid.as_str(), ""),
+                Link::Connecting(ssid) => ("", ssid.as_str()),
+                _ => ("", ""),
+            };
+            wifi.set_available(update.link != Link::Unavailable);
+            wifi.set_connected(connected.into());
+            wifi.set_connecting(connecting.into());
+            wifi.set_ip_address(update.ip_address.as_deref().unwrap_or_default().into());
+            wifi.set_scanning(update.scanning);
+            wifi.set_error(update.error.unwrap_or_default().into());
+
+            // A rescan can change the order while the keyboard is open.
+            let previous = wifi.get_networks();
+            let selected = usize::try_from(wifi.get_selected())
+                .ok()
+                .and_then(|i| previous.row_data(i));
+            let rows: Vec<_> = update
+                .networks
+                .iter()
+                .map(|n| Network {
+                    name: n.ssid.as_str().into(),
+                    saved: n.saved,
+                    auto_connect: n.auto_connect,
+                    open: n.open,
+                    strength: match n.signal_dbm {
+                        Some(-60..) => 3,
+                        Some(-75..) => 2,
+                        Some(_) => 1,
+                        None => 0,
+                    },
+                })
+                .collect();
+            if !previous.iter().eq(rows.iter().cloned()) {
+                let index = selected
+                    .and_then(|old| rows.iter().position(|row| row.name == old.name))
+                    .or_else(|| rows.iter().position(|row| row.name == connected))
+                    .or_else(|| (!rows.is_empty()).then_some(0));
+                wifi.set_networks(ModelRc::new(VecModel::from(rows)));
+                wifi.set_selected(index.map_or(-1, |i| i as i32));
+            }
+        }
+    })
+    .expect("spawn on the Slint event loop")
+}

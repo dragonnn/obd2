@@ -3041,16 +3041,20 @@ dependencies = [
  "lucide-slint",
  "postcard-rpc",
  "protocol",
+ "serde",
+ "serde_json",
  "signal-hook",
  "slint",
  "slint-build",
  "socketcan",
  "strum",
  "syslog-tracing",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
  "types",
+ "wifi-ctrl",
 ]
 
 [[package]]
@@ -5767,6 +5771,20 @@ dependencies = [
  "naga-types",
  "raw-window-handle",
  "static_assertions",
+]
+
+[[package]]
+name = "wifi-ctrl"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "191b1875fa9408c4132edab42ac2c0b3c7ff40dab98d15a467e701bdbc456db3"
+dependencies = [
+ "hex",
+ "log",
+ "serde",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
 ]
 
 [[package]]
