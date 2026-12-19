@@ -29,6 +29,7 @@ export component MainObd2Dashboard inherits Rectangle {
     in property <float> auxiliary-voltage;
     in property <bool> ice-on;
     in property <bool> electric-on;
+    in property <int> rpm;
 
     background: #000000;
 
@@ -89,11 +90,12 @@ export component MainObd2Dashboard inherits Rectangle {
     }
 
     MotorsWidget {
-        x: 585px;
-        y: 20px;
-        width: 190px;
-        height: parent.height / 2 - 32px;
+        x: 590px;
+        y: 13px;
+        width: 180px;
+        height: 115px;
         ice-on: root.ice-on;
         electric-on: root.electric-on;
+        rpm: root.rpm;
     }
 }

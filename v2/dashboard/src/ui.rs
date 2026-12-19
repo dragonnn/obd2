@@ -153,6 +153,7 @@ fn debug_card(pid: &Pid, frames: &[Vec<u8>]) -> DebugCard {
 fn apply(ui: &AppWindow, pid: &Pid, state: &mut UiState) {
     match pid {
         Pid::BmsPid(b) => {
+            ui.set_rpm(b.motor_electric_rpm.round() as i32);
             ui.set_state_of_charge(b.hv_soc);
             ui.set_pack_voltage(b.hv_dc_voltage);
             ui.set_average_cell_voltage((b.hv_min_cell_voltage + b.hv_max_cell_voltage) / 2.0);

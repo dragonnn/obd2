@@ -73,11 +73,32 @@ component ElectricMotor inherits Rectangle {
     }
 }
 
+component RpmReadout inherits HorizontalLayout {
+    in property <int> rpm;
+    alignment: center;
+    spacing: 3px;
+
+    Text {
+        text: "\{root.rpm}";
+        font-size: 20px;
+        font-weight: 700;
+        color: root.rpm == 0 ? #65736b : #f4f5f5;
+        vertical-alignment: center;
+    }
+    Text {
+        text: "rpm";
+        font-size: 11px;
+        color: root.rpm == 0 ? #536158 : #a9b5ae;
+        vertical-alignment: center;
+    }
+}
+
 export component MotorsWidget inherits Rectangle {
     in property <bool> ice-on: false;
     in property <bool> electric-on: true;
+    in property <int> rpm;
 
-    private property <length> label-height: 13px;
+    private property <length> label-height: 29px;
     private property <length> drawing-height: min(root.height - root.label-height, root.width * 64 / 111);
     private property <length> electric-width: root.drawing-height * 59 / 64;
     private property <length> ice-width: root.drawing-height * 52 / 64;
@@ -117,5 +138,13 @@ export component MotorsWidget inherits Rectangle {
         width: root.ice-width;
         height: root.drawing-height;
         active: root.ice-on;
+    }
+
+    RpmReadout {
+        x: 0px;
+        y: root.height - root.label-height;
+        width: root.width;
+        height: root.label-height;
+        rpm: root.rpm;
     }
 }
