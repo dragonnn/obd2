@@ -12,7 +12,7 @@ use embassy_nrf::{
 };
 use embassy_sync::blocking_mutex::CriticalSectionMutex;
 use embassy_time::{Delay, Duration, Instant, Timer};
-use embedded_graphics::{pixelcolor::BinaryColor, prelude::*};
+use embedded_graphics::{pixelcolor::BinaryColor, prelude::*, primitives::Rectangle};
 use embedded_hal::digital::{ErrorType, InputPin, OutputPin};
 use embedded_hal_async::digital::Wait;
 pub use epdsi::graphics::buffer::DisplayRotation;
@@ -21,12 +21,15 @@ use static_cell::{ConstStaticCell, StaticCell};
 
 use super::{SpiBus, SpiDevice, spi::apply_spim3_disable_workaround};
 
+mod window;
+
 pub const WIDTH: u32 = 122;
 pub const HEIGHT: u32 = 250;
 const ROW_BYTES: usize = WIDTH.div_ceil(8) as usize;
 pub const FRAME_BYTES: usize = ROW_BYTES * HEIGHT as usize;
 const MAX_PARTIAL_REFRESHES: u8 = 5;
 const MAX_FULL_REFRESH_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+pub const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 
 // Zero-initialized so the framebuffer lives in RAM without a flash initializer.
 static FRAMEBUFFER: ConstStaticCell<[u8; FRAME_BYTES]> = ConstStaticCell::new([0; FRAME_BYTES]);
@@ -253,6 +256,34 @@ impl Eink {
         self.displayed.copy_from_slice(frame);
         self.finish_refresh(previous_full_refresh);
         Ok(())
+    }
+
+    /// Flush a widget's framebuffer edits in the current drawing orientation.
+    /// Restore the previous image after power-off, or rebuild it after a failed transfer.
+    pub async fn flush_region(&mut self, area: Rectangle) -> Result<(), PartialUpdateError> {
+        let area = area.intersection(&self.bounding_box());
+        if area.is_zero_sized() {
+            return Ok(());
+        }
+        let (x, y, width, height) = window::native(area, self.frame.rotation());
+        let result = embassy_time::with_timeout(REFRESH_TIMEOUT, async {
+            if self.base == BaseFrame::Missing {
+                self.wakeup().await?;
+                if self.base == BaseFrame::Missing {
+                    return Ok(self.flush_full().await?);
+                }
+            }
+            self.prepare_partial_update(x, y, width, height)?.flush().await
+        })
+        .await
+        .unwrap_or(Err(PartialUpdateError::Panel(EpdBusError::Timeout)));
+
+        if result.is_err() {
+            // The framebuffer contains all widget edits, including this failed update.
+            self.base = BaseFrame::Missing;
+            self.last_full_refresh = None;
+        }
+        result
     }
 
     /// Create a drawing target for an in-bounds, non-empty rectangle in native panel coordinates.

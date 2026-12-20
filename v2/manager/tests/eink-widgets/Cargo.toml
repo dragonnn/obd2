@@ -1,0 +1,18 @@
+[package]
+name = "eink-widget-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "lib.rs"
+doctest = false
+
+[dev-dependencies]
+embassy-futures = "0.1.2"
+embedded-graphics = "0.8.2"
+epdsi = { path = "../../../crates/epdsi", default-features = false, features = ["graphics"] }
+heapless = "0.9.4"
+profont = "0.7.0"

@@ -4,6 +4,11 @@
 
 use {cortex_m as _, cortex_m_rt as _, defmt_rtt as _, embassy_nrf as _};
 
+use manager::board;
+
+#[path = "../src/tasks/eink/widgets/mod.rs"]
+mod widgets;
+
 #[embedded_test::tests]
 mod tests {
     use embassy_nrf::{
@@ -206,8 +211,10 @@ mod tests {
     }
 
     async fn run_text_updates(power_cycle: bool) {
-        use manager::board::eink::{DisplayRotation, WIDTH};
+        use manager::board::eink::DisplayRotation;
         use profont::PROFONT_9_POINT;
+
+        use crate::widgets::{Text, Widget};
 
         let mut board = board::setup();
         let display = &mut board.eink;
@@ -215,15 +222,9 @@ mod tests {
         display.clear(BinaryColor::On).unwrap();
         defmt::unwrap!(display.init().await);
         defmt::unwrap!(display.flush_full().await);
-        // Match the status task's first row, including its text inset and native RAM window.
-        let margin = 6;
-        let top = WIDTH % 8;
-        let height = PROFONT_9_POINT.character_size.height.next_multiple_of(8);
-        let width = display.size().width - 2 * margin;
-        let region = Rectangle::new(Point::new(margin as i32, top as i32), Size::new(width, height));
-        let anchor = Point::new(region.columns().end - 1, margin as i32);
-        let font = MonoTextStyle::new(&PROFONT_9_POINT, BinaryColor::Off);
-        let style = TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build();
+        let mut row = Text::<64>::new(display.size().width as i32 - 7, 6)
+            .with_font(&PROFONT_9_POINT)
+            .with_style(TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build());
         let labels = ["Car: AwaitIgnition", "Car: On", "Car: CheckCharging", "Car: Charging", "Car: Off"];
 
         for label in labels {
@@ -232,13 +233,9 @@ mod tests {
             }
             Timer::after_secs(5).await;
             defmt::info!("E-ink text update '{}'", label);
-            display.fill_solid(&region, BinaryColor::On).unwrap();
-            Text::with_text_style(label, anchor, font, style).draw(&mut display.clipped(&region)).unwrap();
-            if power_cycle {
-                defmt::unwrap!(display.wakeup().await);
-            }
-            let mut row = defmt::unwrap!(display.prepare_partial_update(WIDTH - top - height, margin, height, width));
-            defmt::unwrap!(row.flush().await);
+            row.set_text(label).unwrap();
+            assert!(defmt::unwrap!(row.draw(display).await));
+            assert!(!defmt::unwrap!(row.draw(display).await));
         }
         defmt::unwrap!(display.power_off().await);
     }
