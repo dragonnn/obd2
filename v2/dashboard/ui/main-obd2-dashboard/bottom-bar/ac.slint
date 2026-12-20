@@ -1,72 +1,81 @@
+import { Reading } from "../reading.slint";
 import { IconDisplay, IconSet } from "../../icons.slint";
 
 component WaterDrop inherits Path {
+    width: 29px; height: 36px;
     viewbox-width: 32;
     viewbox-height: 40;
     commands: "M 16 1 C 13 7 2 19 2 25 A 14 14 0 0 0 30 25 C 30 19 19 7 16 1 Z";
 }
 
-export component AcStatus inherits Rectangle {
+export component HumidityStatus inherits Rectangle {
     in property <float> humidity: 64;
+    private property <float> percent: max(0, min(100, root.humidity));
+    private property <float> level: root.percent / 100;
+    animate level { duration: 300ms; easing: ease-in-out; }
+    private property <color> tint: root.level <= 0.25
+        ? #547f96.mix(#65716e, root.level * 4)
+        : root.level <= 0.5
+        ? #349fd0.mix(#547f96, root.level * 4 - 1)
+        : root.level <= 0.75
+        ? #00bfff.mix(#349fd0, root.level * 4 - 2)
+        : #00d9ff.mix(#00bfff, root.level * 4 - 3);
+
+    drop := WaterDrop {
+        x: 0px; y: (parent.height - self.height) / 2;
+        fill: root.tint.mix(#000000, 0.25);
+    }
+    // Reveal the lower part of the same silhouette without stretching it.
+    Rectangle {
+        x: drop.x; y: drop.y + drop.height - self.height;
+        width: drop.width; height: drop.height * root.level;
+        clip: true;
+        WaterDrop {
+            x: 0px; y: parent.height - self.height;
+            fill: root.tint;
+        }
+    }
+    WaterDrop {
+        x: drop.x; y: drop.y;
+        fill: transparent;
+        stroke: #ffffff.mix(root.tint, 0.24);
+        stroke-width: 1.5px;
+    }
+    Reading {
+        x: 33px;
+        width: parent.width - self.x;
+        height: parent.height;
+        value: "\{round(root.percent)}";
+        unit: "%";
+        alignment: start;
+        size: 22px;
+        unit-size: 16px;
+        spacing: 2px;
+    }
+}
+
+export component AcStatus inherits Rectangle {
     in property <float> compressor-temperature: 7;
     in property <bool> compressor-running: true;
-    private property <float> humidity-ratio: max(0, min(100, root.humidity)) / 100;
-    background: transparent;
+    private property <color> tint: root.compressor-running ? #00d9ff : #65716e;
+    animate tint { duration: 300ms; easing: ease-in-out; }
 
-    Rectangle {
-        x: 0px; y: (root.height - self.height) / 2;
-        width: 32px; height: 40px;
-        background: transparent;
-
-        WaterDrop {
-            x: 0px; y: 0px; width: 32px; height: 40px;
-            fill: #08232d;
-        }
-        // Clip a filled droplet from the bottom up. The curved shape itself
-        // supplies the side edges, including on the software renderer.
-        Rectangle {
-            x: 0px; y: 1px + 38px * (1 - root.humidity-ratio);
-            width: 32px; height: 38px * root.humidity-ratio;
-            background: transparent;
-            clip: true;
-            WaterDrop {
-                x: 0px; y: -parent.y;
-                width: 32px; height: 40px;
-                fill: #009bc7;
-            }
-        }
-        WaterDrop {
-            x: 0px; y: 0px; width: 32px; height: 40px;
-            fill: transparent;
-            stroke: #00c9ee;
-            stroke-width: 1.5px;
-        }
-        if root.compressor-running: IconDisplay {
-            x: 3px; y: 13px;
-            size: 26px;
-            icon: IconSet.Snowflake;
-            stroke: #f2f4f3;
-            stroke-width: 1.5;
-        }
+    IconDisplay {
+        x: 0px; y: (parent.height - self.height) / 2;
+        size: 36px;
+        icon: IconSet.Snowflake;
+        stroke: root.tint;
+        stroke-width: 1.75;
     }
-    Text {
-        x: 40px; 
-        y: -1px;
-        width: 40px;
-        //height: 18px;
-        text: "\{round(root.compressor-temperature)}°C";
-        color: #f2f4f3;
-        font-size: 18px;
-        vertical-alignment: center;
-    }
-    Text {
-        x: 40px; 
-        y: 20px;
-        width: 40px;
-        //height: 19px;
-        text: "\{round(root.humidity-ratio * 100)}%";
-        font-size: 18px;
-        color: #f2f4f3;
-        vertical-alignment: center;
+    Reading {
+        x: 40px;
+        width: parent.width - self.x;
+        height: parent.height;
+        value: "\{round(root.compressor-temperature)}";
+        unit: "°C";
+        alignment: start;
+        size: 22px;
+        unit-size: 16px;
+        spacing: 2px;
     }
 }

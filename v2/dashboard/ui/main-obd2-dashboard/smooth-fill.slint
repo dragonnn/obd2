@@ -1,0 +1,28 @@
+// Cap frequently retargeted fills at 25 Hz on the unpaced framebuffer.
+// The value labels stay bound directly to the latest sample.
+export component SmoothFill inherits Rectangle {
+    in property <float> fraction;
+    in property <color> tint;
+    in property <length> radius;
+    private property <float> target: max(0, min(1, root.fraction));
+    private property <float> shown;
+    init => { root.shown = root.target; }
+
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: (root.width - 8px) * root.shown;
+        height: root.height - 8px;
+        border-radius: min(root.radius, self.width / 2);
+        background: root.tint;
+    }
+
+    Timer {
+        interval: 40ms;
+        running: root.shown != root.target;
+        triggered => {
+            root.shown = abs(root.target - root.shown) < 0.004
+                ? root.target : root.shown + (root.target - root.shown) * 0.4;
+        }
+    }
+}

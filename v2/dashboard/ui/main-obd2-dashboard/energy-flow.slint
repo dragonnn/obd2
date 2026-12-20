@@ -1,3 +1,5 @@
+import { Reading } from "reading.slint";
+
 component FlowChevron inherits Path {
     in property <color> arrow-color;
     in property <bool> points-right;
@@ -29,11 +31,14 @@ export component EnergyFlow inherits Rectangle {
         : #ff3038.mix(#ff7a18, min(1, (root.absolute-power - 18) / 8));
     private property <color> flow-color: !root.flowing ? #33433e
         : root.discharging ? root.discharging-color : root.charging-color;
-    private property <float> power-tenths: round(root.absolute-power * 10);
     private property <length> arrow-spacing: (root.width - 4px) / max(1, root.arrows-in-view);
     // Scale actual travel speed, not the period: about 0.54 chevrons/second
     // at 2 kW, reaching 6 chevrons/second at 40 kW in either direction.
-    private property <float> chevrons-per-second: 0.25 + 5.75 * root.power-ratio;
+    private property <float> target-speed: 0.25 + 5.75 * root.power-ratio;
+    private property <float> chevrons-per-second: 0;
+    changed flowing => {
+        if (!root.flowing) { root.chevrons-per-second = 0; }
+    }
     private property <float> travel-progress: 0;
     background: transparent;
 
@@ -43,21 +48,21 @@ export component EnergyFlow inherits Rectangle {
         interval: 40ms;
         running: root.flowing;
         triggered => {
+            // Ease speed changes without delaying direction or the kW reading.
+            root.chevrons-per-second += (root.target-speed - root.chevrons-per-second) * 0.25;
             root.travel-progress = Math.mod(
                 root.travel-progress + 0.04 * root.chevrons-per-second, 1
             );
         }
     }
 
-    Text {
+    Reading {
         x: 0px; y: 0px;
-        width: parent.width; height: 26px;
-        text: "\{root.power-kw <= -0.05 ? "-" : ""}\{floor(root.power-tenths / 10)}.\{Math.mod(root.power-tenths, 10)} kW";
-        color: #f2f4f3;
-        font-size: 18px;
-        font-weight: 700;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+        width: parent.width; height: 28px;
+        value: root.flowing ? root.power-kw.to-fixed(1) : "0.0";
+        unit: "kW";
+        size: 22px;
+        weight: 700;
     }
 
     Rectangle {

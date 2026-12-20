@@ -149,6 +149,18 @@ fn debug_card(pid: &Pid, frames: &[Vec<u8>]) -> DebugCard {
     }
 }
 
+// Match the old dashboard's max–min spread, expressed in millivolts.
+fn cell_spread_mv(min_v: f32, max_v: f32) -> i32 {
+    ((max_v - min_v).abs() * 1000.0).round() as i32
+}
+
+#[test]
+fn cell_spread_preserves_millivolts() {
+    assert_eq!(cell_spread_mv(3.80, 3.82), 20);
+    assert_eq!(cell_spread_mv(3.82, 3.82), 0);
+    assert_eq!(cell_spread_mv(3.68, 3.80), 120);
+}
+
 /// Projects one PID's fields onto the window properties.
 fn apply(ui: &AppWindow, pid: &Pid, state: &mut UiState) {
     match pid {
@@ -157,7 +169,7 @@ fn apply(ui: &AppWindow, pid: &Pid, state: &mut UiState) {
             ui.set_state_of_charge(b.hv_soc);
             ui.set_pack_voltage(b.hv_dc_voltage);
             ui.set_average_cell_voltage((b.hv_min_cell_voltage + b.hv_max_cell_voltage) / 2.0);
-            ui.set_cell_voltage_deviation(b.hv_cell_voltage_deviation);
+            ui.set_cell_spread_mv(cell_spread_mv(b.hv_min_cell_voltage, b.hv_max_cell_voltage));
             ui.set_minimum_temperature(b.hv_min_temp);
             ui.set_maximum_temperature(b.hv_max_temp);
             // Positive current discharges, matching EnergyFlow's arrows.

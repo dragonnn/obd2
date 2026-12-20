@@ -2,7 +2,7 @@ import { Wifi, WifiIcon } from "../../wifi.slint";
 import { AuxBattery } from "aux-battery.slint";
 import { GpsStatus } from "gps.slint";
 import { LteStatus, ModemBattery } from "lte.slint";
-import { AcStatus } from "ac.slint";
+import { AcStatus, HumidityStatus } from "ac.slint";
 
 export component BottomBar inherits Rectangle {
     in property <float> auxiliary-voltage: 14.2;
@@ -12,47 +12,47 @@ export component BottomBar inherits Rectangle {
     in property <float> humidity: 64;
     in property <float> ac-compressor-temperature: 7;
     in property <bool> ac-compressor-running: true;
+    private property <length> indicator-spacing: 16px;
     background: transparent;
 
     Rectangle {
         x: 0px; y: 0px;
         width: parent.width; height: 1px;
-        background: #555e57;
+        background: #404b45;
     }
-    AcStatus {
-        x: 126px; y: 9px;
-        width: 126px; height: parent.height - 9px;
-        humidity: root.humidity;
-        compressor-temperature: root.ac-compressor-temperature;
-        compressor-running: root.ac-compressor-running;
-    }
-    AuxBattery {
+    // Keep the icons stationary as the voltage and humidity change digits.
+    HorizontalLayout {
         x: 4px; y: 9px;
-        width: 130px; height: parent.height - 9px;
-        voltage: root.auxiliary-voltage;
+        height: 40px;
+        spacing: root.indicator-spacing;
+        alignment: start;
+        AuxBattery { width: 100px; voltage: root.auxiliary-voltage; }
+        HumidityStatus { width: 86px; humidity: root.humidity; }
+        AcStatus {
+            width: 104px;
+            compressor-temperature: root.ac-compressor-temperature;
+            compressor-running: root.ac-compressor-running;
+        }
     }
-    WifiIcon {
-        x: lte.x - self.width - 18px;
-        y: lte.y + (lte.height - self.height) / 2;
-        size: 32px;
-        strength: Wifi.strength;
-        connected: Wifi.connected != "";
-        connecting: Wifi.connecting != "";
-        stroke: self.connecting ? #e8b834 : self.connected ? #f2f4f3 : #555e57;
-    }
-    lte := LteStatus {
-        x: modem-battery.x - self.width - 8px; y: gps.y;
-        width: 40px; height: gps.height;
-        radio-tx: root.radio-tx;
-        radio-rx: root.radio-rx;
-    }
-    modem-battery := ModemBattery {
-        x: gps.x - self.width - 6px; y: gps.y;
-        width: 40px; height: gps.height;
-    }
-    gps := GpsStatus {
+    // Leave the center of the strip clear for status messages.
+    HorizontalLayout {
         x: parent.width - self.width; y: 9px;
-        width: 40px; height: parent.height - 9px;
-        active: root.gps-active;
+        width: 184px; height: 40px;
+        spacing: root.indicator-spacing;
+        WifiIcon {
+            size: 32px;
+            y: 4px;
+            strength: Wifi.strength;
+            connected: Wifi.connected != "";
+            connecting: Wifi.connecting != "";
+            stroke: self.connecting ? #e8b834 : self.connected ? #ccd6d0 : #3d4943;
+        }
+        LteStatus {
+            width: 40px;
+            radio-tx: root.radio-tx;
+            radio-rx: root.radio-rx;
+        }
+        ModemBattery { width: 32px; }
+        GpsStatus { width: 32px; active: root.gps-active; }
     }
 }

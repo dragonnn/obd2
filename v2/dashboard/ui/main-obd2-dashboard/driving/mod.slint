@@ -10,8 +10,8 @@ export component DrivingDashboard inherits Rectangle {
     in property <int> gear: 3;
     in property <string> gear-mode: "D";
     in property <float> fuel-consumption: 4.8;
-    width: 208px;
-    height: 178px;
+    width: 248px;
+    height: 182px;
     background: transparent;
 
     Rectangle { x: 0px; y: 0px; width: 1px; height: parent.height; background: #555e57; }
@@ -19,29 +19,26 @@ export component DrivingDashboard inherits Rectangle {
 
     SpeedReadout {
         x: 12px; y: 0px;
-        width: parent.width - 24px; height: 52px;
+        width: parent.width - 24px; height: 60px;
         speed-kmh: root.speed-kmh;
     }
-    Rectangle { x: 12px; y: 54px; width: parent.width - 24px; height: 1px; background: #444d46; }
+    Rectangle { x: 12px; y: 63px; width: parent.width - 24px; height: 1px; background: #444d46; }
     ClutchTemperature {
-        x: 15px; y: 62px;
-        width: 33px; height: 36px;
+        x: 16px; y: 74px;
+        width: 60px; height: 40px;
         temperature: root.clutch-temperature;
         temperature-deviation: root.clutch-temperature-deviation;
     }
     GearSelection {
-        x: 48px;
-        y: 58px;
-        width: parent.width - 60px;
-        height: 48px;
+        x: 74px; y: 65px;
+        width: parent.width - 86px; height: 58px;
         gear: root.gear;
         mode: root.gear-mode;
     }
-    Rectangle { x: 12px; y: 110px; width: parent.width - 24px; height: 1px; background: #444d46; }
+    Rectangle { x: 12px; y: 124px; width: parent.width - 24px; height: 1px; background: #444d46; }
     FuelUsage {
-        x: 12px; y: 112px;
-        width: parent.width - 24px; 
-        height: 66px;
+        x: 12px; y: 134px;
+        width: parent.width - 24px; height: 46px;
         consumption: root.fuel-consumption;
     }
 }

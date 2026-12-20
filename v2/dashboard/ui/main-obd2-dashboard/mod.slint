@@ -20,7 +20,7 @@ export component MainObd2Dashboard inherits Rectangle {
     in property <float> state-of-charge;
     in property <float> pack-voltage;
     in property <float> average-cell-voltage;
-    in property <float> cell-voltage-deviation;
+    in property <int> cell-spread-mv;
     in property <float> minimum-temperature;
     in property <float> maximum-temperature;
     in property <bool> radio-tx;
@@ -46,10 +46,8 @@ export component MainObd2Dashboard inherits Rectangle {
     }
 
     DrivingDashboard {
-        x: 383px;
-        y: 13px;
-        width: 208px;
-        height: 178px;
+        x: 453px; y: 10px;
+        width: 248px; height: 182px;
         speed-kmh: root.speed-kmh;
         clutch-temperature: root.clutch-temperature;
         clutch-temperature-deviation: root.clutch-temperature-deviation;
@@ -59,41 +57,36 @@ export component MainObd2Dashboard inherits Rectangle {
     }
 
     BatteryWidget {
-        x: 5px;
+        x: 13px;
         // Center the terminal on the energy-flow arrows at y = 106px.
-        y: 34px;
-        width: 249px;
-        height: 144px;
+        y: 26px;
+        width: 298px; height: 160px;
 
         state-of-charge: root.state-of-charge;
         pack-voltage: root.pack-voltage;
         average-cell-voltage: root.average-cell-voltage;
-        cell-voltage-deviation: root.cell-voltage-deviation;
+        cell-spread-mv: root.cell-spread-mv;
         minimum-temperature: root.minimum-temperature;
         maximum-temperature: root.maximum-temperature;
     }
 
     EnergyFlow {
-        x: 266px;
-        y: 37px;
-        width: 106px;
-        height: 106px;
+        x: 323px; y: 37px;
+        width: 118px; height: 106px;
         power-kw: root.battery-power-kw;
         maximum-power-kw: 40;
     }
 
     CoolantGauge {
-        x: 590px;
-        y: 133px;
-        width: 180px; height: 60px;
+        x: motors.x + (motors.width - self.width) / 2;
+        y: 134px;
+        width: 196px; height: 60px;
         temperature: root.coolant-temperature;
     }
 
-    MotorsWidget {
-        x: 590px;
-        y: 13px;
-        width: 180px;
-        height: 115px;
+    motors := MotorsWidget {
+        x: 701px; y: 9px;
+        width: 214px; height: 123px;
         ice-on: root.ice-on;
         electric-on: root.electric-on;
         rpm: root.rpm;

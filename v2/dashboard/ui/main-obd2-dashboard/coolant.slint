@@ -1,3 +1,5 @@
+import { Reading } from "reading.slint";
+
 component CoolantArc inherits Path {
     in property <angle> start-angle;
     in property <angle> end-angle;
@@ -96,19 +98,17 @@ export component CoolantGauge inherits Rectangle {
         width: root.width * 105 / 180; height: root.height * 14 / 66;
         text: "COOLANT";
         color: #c9cfcc;
-        font-size: 10px;
+        font-size: 11px;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
-    Text {
-        x: root.width * 43 / 180 + 5px; 
-        y: root.height * 40 / 66 + 2px;
+    Reading {
+        x: root.width * 43 / 180;
+        y: root.height * 40 / 66;
         width: root.width * 105 / 180; height: root.height * 26 / 66;
-        text: "\{round(root.temperature)}°C";
-        color: #f2f4f3;
-        font-size: 26px;
-        font-weight: 700;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+        value: "\{round(root.temperature)}";
+        unit: "°C";
+        size: 26px;
+        weight: 700;
     }
 }

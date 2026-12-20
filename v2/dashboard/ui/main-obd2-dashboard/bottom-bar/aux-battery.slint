@@ -1,24 +1,26 @@
 import { IconDisplay, IconSet } from "../../icons.slint";
+import { Reading } from "../reading.slint";
 
 export component AuxBattery inherits Rectangle {
     in property <float> voltage: 14.2;
     background: transparent;
 
     IconDisplay {
-        x: 0px; 
+        x: 0px;
         y: (parent.height - self.height) / 2;
-        size: 50px;
+        size: 36px;
         icon: IconSet.CarBattery;
-        stroke: #f2f4f3;
+        stroke: #ccd6d0;
         stroke-width: 1.5;
     }
-    Text {
-        x: 50px;
-        y: 2px;
+    Reading {
+        x: 40px;
+        width: parent.width - self.x;
         height: parent.height;
-        text: "\{round(root.voltage * 10) / 10} V";
-        font-size: 20px;
-        color: #f2f4f3;
-        vertical-alignment: center;
+        value: root.voltage.to-fixed(1);
+        unit: "V";
+        size: 22px;
+        unit-size: 16px;
+        alignment: start;
     }
 }

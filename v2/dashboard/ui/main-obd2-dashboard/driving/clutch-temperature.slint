@@ -1,23 +1,20 @@
-export component ClutchTemperature inherits Rectangle {
+import { Reading } from "../reading.slint";
+
+export component ClutchTemperature inherits VerticalLayout {
     in property <float> temperature: 60;
     in property <float> temperature-deviation: 2;
-    background: transparent;
 
-    VerticalLayout {
-        spacing: 0px;
-        Text {
-            text: "\{round(root.temperature)}°C";
-            color: white;
-            font-size: 16px;
-            horizontal-alignment: left;
-            vertical-alignment: center;
-        }
-        Text {
-            text: "±\{round(abs(root.temperature-deviation))}°C";
-            color: white;
-            font-size: 14px;
-            horizontal-alignment: left;
-            vertical-alignment: center;
-        }
+    Reading {
+        alignment: start;
+        value: "\{round(root.temperature)}";
+        unit: "°C";
+        size: 18px;
+        spacing: 2px;
+    }
+    Text {
+        text: "±\{round(abs(root.temperature-deviation))} °C";
+        color: #a9b5ae;
+        font-size: 14px;
+        vertical-alignment: center;
     }
 }

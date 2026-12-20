@@ -9,10 +9,10 @@ export global ModemStatus {
 
 export component ModemBattery inherits Rectangle {
     private property <bool> known: ModemStatus.battery-percent >= 0;
-    private property <color> tint: !root.known ? #555e57
+    private property <color> tint: !root.known ? #3d4943
         : ModemStatus.low-voltage ? #ff524d
         : ModemStatus.charging ? #00dc45
-        : ModemStatus.battery-percent <= 15 ? #e8b834 : #f2f4f3;
+        : ModemStatus.battery-percent <= 15 ? #e8b834 : #ccd6d0;
     background: transparent;
 
     Rectangle {
@@ -47,7 +47,7 @@ component RadioArrow inherits Path {
     width: 22px; height: 22px;
     viewbox-width: 24;
     viewbox-height: 24;
-    stroke: root.active ? #00c9ee : #555e57;
+    stroke: root.active ? #00c9ee : #3d4943;
     stroke-width: 2.75px;
     stroke-line-cap: round;
     stroke-line-join: round;
@@ -59,10 +59,10 @@ export component LteStatus inherits Rectangle {
     background: transparent;
 
     bars := IconDisplay {
-        x: parent.width - self.width; y: parent.height - self.height;
-        size: 36px;
+        x: parent.width - self.width; y: (parent.height - self.height) / 2;
+        size: 34px;
         icon: IconSet.Signal;
-        stroke: #555e57;
+        stroke: #3d4943;
         stroke-width: 2;
     }
     if ModemStatus.strength > 0 : IconDisplay {
@@ -72,7 +72,7 @@ export component LteStatus inherits Rectangle {
             : ModemStatus.strength == 2 ? IconSet.SignalLow
             : ModemStatus.strength == 3 ? IconSet.SignalMedium
             : ModemStatus.strength == 4 ? IconSet.SignalHigh : IconSet.Signal;
-        stroke: #f2f4f3;
+        stroke: #ccd6d0;
         stroke-width: 2;
     }
     // Fit the arrows above the shorter bars without covering any of them.

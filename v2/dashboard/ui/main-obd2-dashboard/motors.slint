@@ -1,5 +1,9 @@
+import { Reading } from "reading.slint";
+
 component IceMotor inherits Rectangle {
     in property <bool> active;
+    out property <float> intensity: root.active ? 1 : 0;
+    animate intensity { duration: 200ms; easing: ease-in-out; }
     background: transparent;
     clip: true;
 
@@ -11,7 +15,7 @@ component IceMotor inherits Rectangle {
         commands: "M 5 0 L 20 0 L 20 6 L 7 6 L 7 11 L 20 11 L 25 20 L 37 20 L 37 53 L 28 53 L 19 62 L 5 62 M 43 20 L 50 20 L 50 37 L 47 38 L 47 53 L 43 53 L 43 20 M 37 34 L 43 34 M 37 40 L 43 40";
         viewbox-width: 52;
         viewbox-height: 64;
-        stroke: root.active ? #ffb454 : #435048;
+        stroke: #ffb454.mix(#435048, root.intensity);
         stroke-width: 1.75px;
         stroke-line-cap: square;
         stroke-line-join: round;
@@ -28,18 +32,18 @@ component IceMotor inherits Rectangle {
         commands: "M 2 24 L 2 1 L 13 1 L 13 24 M 1 24 L 14 24 M 2 8 L 13 8 M 13 13 L 17 13 L 17 23 L 20 23 L 20 5 L 17 2";
         viewbox-width: 22;
         viewbox-height: 25;
-        stroke: root.active ? white : #27302b;
+        stroke: #ffffff.mix(#27302b, root.intensity);
         stroke-width: 1.75px;
         stroke-line-cap: square;
         stroke-line-join: round;
         fill: transparent;
-        opacity: root.active ? 1 : 0.8;
-        animate opacity { duration: 180ms; }
     }
 }
 
 component ElectricMotor inherits Rectangle {
     in property <bool> active;
+    out property <float> intensity: root.active ? 1 : 0;
+    animate intensity { duration: 200ms; easing: ease-in-out; }
     background: transparent;
     clip: true;
 
@@ -50,7 +54,7 @@ component ElectricMotor inherits Rectangle {
         commands: "M 39 0 L 54 0 M 39 0 L 39 6 L 51 6 L 51 11 L 38 11 L 31 18 L 18 18 L 18 52 L 30 62 L 50 62 L 50 57 M 13 20 L 3 20 L 0 24 L 0 53 L 3 56 L 13 56 L 13 52 M 13 48 L 13 20 M 13 24 L 18 24 M 13 52 L 18 52";
         viewbox-width: 59;
         viewbox-height: 64;
-        stroke: root.active ? #5bc8ff : #435048;
+        stroke: #5bc8ff.mix(#435048, root.intensity);
         stroke-width: 1.75px;
         stroke-line-cap: square;
         stroke-line-join: round;
@@ -67,29 +71,7 @@ component ElectricMotor inherits Rectangle {
         commands: "M 28 80 L 2 150 L 35 150 L 68 150 L 54 195 L 41 240 L 61 240 L 80 240 L 125 170 L 170 100 L 170 95 L 170 90 L 140 90 L 110 90 L 110 85 L 110 79 L 124 45 L 139 10 L 97 10 L 55 10 L 28 80 Z";
         viewbox-width: 180;
         viewbox-height: 250;
-        fill: root.active ? white : #27302b;
-        opacity: root.active ? 1 : 0.8;
-        animate opacity { duration: 180ms; }
-    }
-}
-
-component RpmReadout inherits HorizontalLayout {
-    in property <int> rpm;
-    alignment: center;
-    spacing: 3px;
-
-    Text {
-        text: "\{root.rpm}";
-        font-size: 20px;
-        font-weight: 700;
-        color: root.rpm == 0 ? #65736b : #f4f5f5;
-        vertical-alignment: center;
-    }
-    Text {
-        text: "rpm";
-        font-size: 11px;
-        color: root.rpm == 0 ? #536158 : #a9b5ae;
-        vertical-alignment: center;
+        fill: #ffffff.mix(#27302b, root.intensity);
     }
 }
 
@@ -98,7 +80,7 @@ export component MotorsWidget inherits Rectangle {
     in property <bool> electric-on: true;
     in property <int> rpm;
 
-    private property <length> label-height: 29px;
+    private property <length> label-height: 35px;
     private property <length> drawing-height: min(root.height - root.label-height, root.width * 64 / 111);
     private property <length> electric-width: root.drawing-height * 59 / 64;
     private property <length> ice-width: root.drawing-height * 52 / 64;
@@ -109,7 +91,7 @@ export component MotorsWidget inherits Rectangle {
     background: transparent;
     clip: true;
 
-    ElectricMotor {
+    electric := ElectricMotor {
         x: root.drawing-x;
         y: root.drawing-y;
         width: root.electric-width;
@@ -128,11 +110,11 @@ export component MotorsWidget inherits Rectangle {
             y: index * parent.height / 6 + 2px;
             width: 2px;
             height: parent.height / 12;
-            background: root.electric-on ? #5bc8ff : root.ice-on ? #ffb454 : #435048;
+            background: #5bc8ff.mix(#ffb454.mix(#435048, ice.intensity), electric.intensity);
         }
     }
 
-    IceMotor {
+    ice := IceMotor {
         x: root.drawing-x + root.electric-width;
         y: root.drawing-y;
         width: root.ice-width;
@@ -140,11 +122,16 @@ export component MotorsWidget inherits Rectangle {
         active: root.ice-on;
     }
 
-    RpmReadout {
+    Reading {
         x: 0px;
         y: root.height - root.label-height;
         width: root.width;
         height: root.label-height;
-        rpm: root.rpm;
+        value: "\{root.rpm}";
+        unit: "rpm";
+        size: 26px;
+        weight: 700;
+        value-color: root.rpm == 0 ? #65736b : #f4f5f5;
+        unit-color: root.rpm == 0 ? #536158 : #b6c1bc;
     }
 }

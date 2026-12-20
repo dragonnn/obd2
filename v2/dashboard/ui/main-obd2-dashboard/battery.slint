@@ -1,41 +1,35 @@
+import { Reading } from "reading.slint";
+import { SmoothFill } from "smooth-fill.slint";
+
 component Metric inherits VerticalLayout {
     in property <string> value;
     in property <string> label;
     in property <string> deviation;
     in property <string> unit;
-    spacing: 0px;
-    horizontal-stretch: 1;
-    vertical-stretch: 0;
-
-    HorizontalLayout {
-        spacing: 1px;
-        alignment: start;
-
-        Text {
-            text: root.value + root.unit;
-            color: #dcfbe6;
-            font-size: 24px;
-            font-weight: 600;
-            vertical-alignment: bottom;
-        }
-
-        if root.deviation != "": Text {
-            text: root.deviation;
-            color: #dcfbe6;
-            font-size: 16px;
-            //font-weight: 600;
-            vertical-alignment: bottom;
-        }
-
-        
-    }
 
     Text {
+        height: 15px;
         text: root.label;
-        color: #dcfbe6;
-        font-size: 14px;
-        letter-spacing: 0.5px;
-        vertical-alignment: top;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.6px;
+        color: #c4d2cb;
+        vertical-alignment: center;
+    }
+    Reading {
+        height: 26px;
+        value: root.value;
+        unit: root.unit;
+        size: 24px;
+        unit-color: #ced8d3;
+        alignment: start;
+    }
+    Text {
+        height: 18px;
+        text: root.deviation;
+        color: #ced8d3;
+        font-size: 15px;
+        vertical-alignment: center;
     }
 }
 
@@ -43,15 +37,15 @@ export component BatteryWidget inherits Rectangle {
     in property <float> state-of-charge: 76;
     in property <float> pack-voltage: 357.2;
     in property <float> average-cell-voltage: 3.82;
-    in property <float> cell-voltage-deviation: 20;
+    in property <int> cell-spread-mv: 20;
     in property <float> minimum-temperature: 18;
     in property <float> maximum-temperature: 24;
 
     private property <float> clamped-state-of-charge:
-        root.state-of-charge < 0 ? 0 : root.state-of-charge > 100 ? 100 : root.state-of-charge;
+        max(0, min(100, root.state-of-charge));
     private property <color> fill-color: root.clamped-state-of-charge <= 10
         ? #a1170d
-        : root.clamped-state-of-charge <= 20 ? #a86b11 : #087734;
+        : root.clamped-state-of-charge <= 20 ? #754607 : #06532e;
 
     // Battery terminal. It sits behind the body so its left border is hidden
     // and it reads as a single outline protruding from the right side.
@@ -67,7 +61,8 @@ export component BatteryWidget inherits Rectangle {
     }
 
     Rectangle {
-        width: root.width - 21px;
+        x: 0px;
+        width: root.width - 14px;
         height: root.height;
         background: #111713;
         border-color: #718078;
@@ -75,90 +70,51 @@ export component BatteryWidget inherits Rectangle {
         border-radius: 12px;
         clip: true;
 
-        // SOC is represented by the background of the entire widget, just as in
-        // the original embedded dashboard. All values remain visible above it.
-        Rectangle {
-            // Leave a small empty channel between the SOC fill and the outer
-            // outline so the border remains visually separated from the fill.
-            x: 4px;
-            y: 4px;
-            width: max(0px, parent.width * root.clamped-state-of-charge / 100 - 8px);
-            height: max(0px, parent.height - 8px);
-            // Keep the fill's leading corners rounded explicitly. Some
-            // software-renderer paths do not apply a rounded parent's clip
-            // to child rectangles.
-            border-radius: 10px;
-            background: root.fill-color;
+        SmoothFill {
+            width: parent.width; height: parent.height;
+            radius: 10px;
+            tint: root.fill-color;
+            fraction: root.clamped-state-of-charge / 100;
         }
 
-        VerticalLayout {
-            alignment: space-between;
-            padding-left: 14px;
-            padding-right: 7px;
-            padding-bottom: 10px;
-            padding-top: 10px;
-
-            HorizontalLayout {
-                vertical-stretch: 0;
-                spacing: 8px;
-
-                Metric {
-                    value: "\{round(root.average-cell-voltage * 100) / 100}";
-                    // Express the spread in hundredths of a volt: 20 mV → 2.
-                    deviation: "±\{round(root.cell-voltage-deviation / 10)}";
-                    unit: "V";
-                    label: "AVG CELL";
-                }
-            }
-
-            HorizontalLayout {
-                vertical-stretch: 0;
-                spacing: 8px;
-
-                Metric {
-                    value: "\{round((root.minimum-temperature + root.maximum-temperature) / 2 * 10) / 10}";
-                    deviation: "±\{round(abs(root.maximum-temperature - root.minimum-temperature) / 2 * 10) / 10}";
-                    unit: "°C";
-                    label: "AVG TEMP";
-                }
-            }
+        Metric {
+            x: 18px; y: 13px;
+            width: 120px; height: 59px;
+            label: "AVG CELL";
+            value: root.average-cell-voltage.to-fixed(2);
+            unit: "V";
+            deviation: "Δ\{root.cell-spread-mv} mV";
         }
 
-        // SOC shares the metrics' width and sits in the gap between their rows.
+        Metric {
+            x: 18px; y: parent.height - self.height - 13px;
+            width: 120px; height: 59px;
+            label: "AVG TEMP";
+            value: "\{(root.minimum-temperature + root.maximum-temperature) / 2}";
+            unit: "°C";
+            deviation: "±\{abs(root.maximum-temperature - root.minimum-temperature) / 2} °C";
+        }
+
         soc := Text {
-            x: parent.width - self.width - 23px;
-            y: (parent.height - self.height) / 2 - 2px;
-            width: 100px;
-            height: 34px;
-            text: "\{round(root.state-of-charge)}%";
-            color: #dcfbe6;
-            font-size: 40px;
+            x: parent.width - self.width - 16px;
+            y: (parent.height - self.height) / 2 - 10px;
+            width: 124px; height: 48px;
+            text: "\{round(root.clamped-state-of-charge)}%";
+            color: #f4f5f5;
+            font-size: 44px;
             font-weight: 700;
             horizontal-alignment: right;
             vertical-alignment: center;
         }
 
-        Text {
-            x: parent.width - self.width - 24px;
+        Reading {
+            x: soc.x;
             y: soc.y + soc.height;
-            width: 110px;
-            height: 28px;
-            text: "\{round(root.pack-voltage * 10) / 10} V";
-            color: #dcfbe6;
-            font-size: 18px;
-            horizontal-alignment: right;
-            vertical-alignment: top;
-        }
-
-        // Paint the outline last so the runtime software renderer cannot let
-        // the SOC fill cover the rounded left edge.
-        Rectangle {
-            width: parent.width;
-            height: parent.height;
-            background: transparent;
-            border-color: #718078;
-            border-width: 2px;
-            border-radius: 12px;
+            width: soc.width; height: 26px;
+            value: root.pack-voltage.to-fixed(1);
+            unit: "V";
+            unit-color: #ced8d3;
+            alignment: end;
         }
     }
 }

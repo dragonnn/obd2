@@ -1,0 +1,28 @@
+// Keep units on the number's baseline, even with different font sizes.
+export component Reading inherits HorizontalLayout {
+    in property <string> value;
+    in property <string> unit;
+    in property <length> size: 20px;
+    in property <length> unit-size: 14px;
+    in property <int> weight: 600;
+    in property <color> value-color: #f4f5f5;
+    in property <color> unit-color: #b6c1bc;
+    spacing: 4px;
+    alignment: center;
+
+    Text {
+        text: root.value;
+        font-size: root.size;
+        font-weight: root.weight;
+        color: root.value-color;
+        vertical-alignment: center;
+    }
+    Text {
+        y: (root.height - self.height) / 2 + (root.size - root.unit-size) * 0.35;
+        height: root.unit-size * 1.3;
+        text: root.unit;
+        font-size: root.unit-size;
+        color: root.unit-color;
+        vertical-alignment: center;
+    }
+}
