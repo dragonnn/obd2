@@ -224,7 +224,7 @@ mod tests {
         defmt::unwrap!(display.flush_full().await);
         let mut row = Text::<64>::new(display.size().width as i32 - 7, 6)
             .with_font(&PROFONT_9_POINT)
-            .with_style(TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build());
+            .with_alignment(Alignment::Right);
         let labels = ["Car: AwaitIgnition", "Car: On", "Car: CheckCharging", "Car: Charging", "Car: Off"];
 
         for label in labels {

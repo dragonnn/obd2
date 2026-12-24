@@ -13,6 +13,8 @@ use embedded_graphics::{
 use epdsi::graphics::buffer::{DisplayRotation, PageBuffer};
 use profont::PROFONT_9_POINT;
 
+#[path = "../../src/tasks/eink/status.rs"]
+mod status;
 #[path = "../../src/tasks/eink/widgets/mod.rs"]
 mod widgets;
 #[path = "../../src/board/eink/window.rs"]
@@ -96,7 +98,7 @@ fn native_windows_match_the_framebuffer_rotation() {
 fn shorter_labels_clear_the_largest_area_and_leave_neighbors_alone() {
     for alignment in [Alignment::Left, Alignment::Center, Alignment::Right] {
         let style = TextStyleBuilder::new().alignment(alignment).baseline(Baseline::Top).build();
-        let mut widget = Text::<64>::new(120, 6).with_style(style);
+        let mut widget = Text::<64>::new(120, 6).with_alignment(alignment);
         let mut panel = Eink::new();
         let mut expected = Eink::new();
         for screen in [&mut panel, &mut expected] {
@@ -123,6 +125,47 @@ fn shorter_labels_clear_the_largest_area_and_leave_neighbors_alone() {
         assert!(panel.updates[2..].iter().all(|area| *area == panel.updates[1]));
         assert_eq!(panel.pixels, expected.pixels);
     }
+}
+
+#[test]
+fn bottom_status_rows_keep_prefixes_and_clock_fixed() {
+    let mut panel = Eink::new();
+    let mut status = status::Status::new(panel.size());
+    status.car.set_text("Car: CheckCharging").unwrap();
+    status.dashboard.set_text("Dash: Off-RTPon").unwrap();
+    status.radio.set_text("Sync: Search").unwrap();
+    status.set_readings("-12.5 °C", 12, 34, 56);
+    for label in [&mut status.car, &mut status.dashboard, &mut status.radio] {
+        assert!(block_on(label.draw(&mut panel)).unwrap());
+    }
+    assert!(block_on(status.readings.draw(&mut panel)).unwrap());
+    let initial = panel.pixels.clone();
+
+    status.dashboard.set_text("Dash: Stop-WaitAck").unwrap();
+    assert!(block_on(status.dashboard.draw(&mut panel)).unwrap());
+
+    // At 90 degrees, each logical x coordinate occupies one native framebuffer row.
+    let columns = |start, end| start * STRIDE..end * STRIDE;
+    for range in [columns(6, 36), columns(136, 244)] {
+        assert_eq!(panel.pixels[range.clone()], initial[range]);
+    }
+    assert_ne!(panel.pixels[columns(36, 114)], initial[columns(36, 114)]);
+
+    status.set_readings("4.0 °C", 12, 34, 56);
+    assert!(block_on(status.readings.draw(&mut panel)).unwrap());
+    assert_eq!(panel.pixels[columns(196, 244)], initial[columns(196, 244)]);
+    let window = |x, y, width| Rectangle::new(Point::new(x, y), Size::new(11, width));
+    assert_eq!(
+        panel.updates,
+        [
+            window(24, 6, 108),
+            window(8, 6, 90),
+            window(8, 136, 72),
+            window(24, 136, 108),
+            window(8, 6, 108),
+            window(24, 136, 108),
+        ]
+    );
 }
 
 #[test]

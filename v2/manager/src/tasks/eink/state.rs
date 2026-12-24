@@ -1,22 +1,19 @@
 use chrono::Timelike;
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::with_timeout;
-use embedded_graphics::{
-    prelude::*,
-    text::{Alignment, Baseline, LineHeight, TextStyleBuilder},
-};
+use embedded_graphics::prelude::*;
 use hsmc::{Duration, statechart};
-use profont::PROFONT_9_POINT;
 
-use super::widgets::{BACKGROUND, Text, Widget};
+use super::{
+    status::Status,
+    widgets::{BACKGROUND, Widget},
+};
 use crate::{
     board::eink::{DisplayRotation, Eink as BoardEink, REFRESH_TIMEOUT},
     tasks::{dashboard::state::DashboardState, radio::RadioState, telemetry::TemperatureControl},
 };
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
-const STATUS_MARGIN: i32 = 6;
-const STATUS_ROW_HEIGHT: u32 = PROFONT_9_POINT.character_size.height.next_multiple_of(8);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
 pub enum EinkCarState {
@@ -39,10 +36,7 @@ pub enum EinkEvent {
 pub struct EinkContext {
     eink: BoardEink,
     temperature: TemperatureControl,
-    car: Text,
-    dashboard: Text,
-    radio: Text,
-    footer: Text<24>,
+    status: Status,
 }
 
 statechart! {
@@ -64,6 +58,7 @@ statechart! {
 
         state Sleep {
             entry: on_enter;
+            exit: on_wake;
         }
 
         state Idle {
@@ -87,29 +82,35 @@ impl EinkInitActions for EinkActionContext<'_> {
             Ok(Err(error)) => warn!("eink startup clear failed: {}", error),
             Err(_) => warn!("eink startup clear timed out"),
         }
+        self.update_readings().await;
     }
 }
 
-impl EinkSleepActions for EinkActionContext<'_> {
-    async fn on_enter(&mut self) {
+impl EinkContext {
+    async fn update_readings(&mut self) {
         let time = crate::rtc::get_rtc_time_local();
         let temperature = match self.temperature.get() {
             Some(celsius) => heapless::format!(12; "{celsius:.1} °C").unwrap(),
             None => heapless::String::try_from("--.- °C").unwrap(),
         };
-        let footer =
-            heapless::format!(24; "{temperature}\n{:02}:{:02}:{:02}", time.hour(), time.minute(), time.second())
-                .unwrap();
-        let ctx: &mut EinkContext = self;
-        ctx.footer.set_text(&footer).unwrap();
-        if let Err(error) = ctx.footer.draw(&mut ctx.eink).await {
+        self.status.set_readings(&temperature, time.hour(), time.minute(), time.second());
+        if let Err(error) = self.status.readings.draw(&mut self.eink).await {
             warn!("eink footer update failed: {}", error);
         }
+    }
+}
 
+impl EinkSleepActions for EinkActionContext<'_> {
+    async fn on_enter(&mut self) {
+        self.update_readings().await;
         if let Err(error) = self.eink.power_off().await {
             warn!("eink analog shutdown failed: {}", error);
         }
         info!("eink powered off, RST low");
+    }
+
+    async fn on_wake(&mut self) {
+        self.update_readings().await;
     }
 }
 
@@ -118,21 +119,33 @@ impl EinkActions for EinkActionContext<'_> {
         let event = *self.triggering_event().expect("update_row requires a state event");
         let ctx: &mut EinkContext = self;
         let (widget, label) = match event {
-            EinkEvent::CarState(state) => (&mut ctx.car, heapless::format!(64; "Car: {state}").unwrap()),
+            EinkEvent::CarState(state) => (&mut ctx.status.car, heapless::format!(64; "Car: {state}").unwrap()),
             EinkEvent::DashboardState(state) => {
-                let parent = match state {
-                    DashboardState::CutPower | DashboardState::MinimumOffTime | DashboardState::ReadyToPowerOn => {
-                        "PowerOff-"
-                    }
-                    DashboardState::Starting | DashboardState::Online | DashboardState::Retry => "PowerOn-",
-                    DashboardState::AwaitShutdownAck
-                    | DashboardState::PingUntilSilent
-                    | DashboardState::WaitBeforePowerOff => "Stopping-",
-                    _ => "",
+                let name = match state {
+                    DashboardState::AwaitPowerRequest => "WaitReq",
+                    DashboardState::PowerOff => "Off",
+                    DashboardState::CutPower => "Off-Cut",
+                    DashboardState::MinimumOffTime => "Off-MinTime",
+                    DashboardState::ReadyToPowerOn => "Off-RTPon",
+                    DashboardState::PowerOn => "On",
+                    DashboardState::Starting => "On-Boot",
+                    DashboardState::Online => "Online",
+                    DashboardState::Retry => "On-Retry",
+                    DashboardState::Stopping => "Stop",
+                    DashboardState::AwaitShutdownAck => "Stop-WaitAck",
+                    DashboardState::PingUntilSilent => "Stop-Ping",
+                    DashboardState::WaitBeforePowerOff => "Stop-Delay",
                 };
-                (&mut ctx.dashboard, heapless::format!(64; "Dashboard: {parent}{state:?}").unwrap())
+                (&mut ctx.status.dashboard, heapless::format!(64; "Dash: {name}").unwrap())
             }
-            EinkEvent::RadioState(state) => (&mut ctx.radio, heapless::format!(64; "Sync: {state}").unwrap()),
+            EinkEvent::RadioState(state) => {
+                let name = match state {
+                    RadioState::Searching => "Search",
+                    RadioState::WaitingForRetry => "WFR",
+                    RadioState::Synced => "OK",
+                };
+                (&mut ctx.status.radio, heapless::format!(64; "Sync: {name}").unwrap())
+            }
             EinkEvent::Updated => unreachable!(),
         };
         widget.set_text(&label).unwrap();
@@ -157,25 +170,8 @@ pub fn sender() -> EinkSender {
 pub async fn run(mut eink: BoardEink) {
     info!("state task");
     eink.set_rotation(DisplayRotation::Rotate90);
-    let right = eink.size().width as i32 - STATUS_MARGIN - 1;
-    let row = |index: i32| {
-        Text::new(right, STATUS_MARGIN + index * STATUS_ROW_HEIGHT as i32)
-            .with_font(&PROFONT_9_POINT)
-            .with_style(TextStyleBuilder::new().alignment(Alignment::Right).baseline(Baseline::Top).build())
-    };
-    // Share a single refresh for the temperature and clock before powering down.
-    let footer_y = eink.size().height as i32 - 8 - STATUS_ROW_HEIGHT as i32;
-    let footer = Text::new(STATUS_MARGIN, footer_y).with_style(
-        TextStyleBuilder::new().baseline(Baseline::Bottom).line_height(LineHeight::Pixels(STATUS_ROW_HEIGHT)).build(),
-    );
-    let ctx = EinkContext {
-        eink,
-        temperature: TemperatureControl::new(),
-        car: row(0),
-        dashboard: row(1),
-        radio: row(2),
-        footer,
-    };
+    let status = Status::new(eink.size());
+    let ctx = EinkContext { eink, temperature: TemperatureControl::new(), status };
     let mut machine = Eink::new(ctx, &EVENT_CHAN);
     machine.run().await.unwrap();
     // `into_context()` still works after Embassy run exits cleanly.

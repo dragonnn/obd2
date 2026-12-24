@@ -2,7 +2,7 @@ use embedded_graphics::{
     mono_font::{MonoFont, MonoTextStyle},
     prelude::*,
     primitives::Rectangle,
-    text::{Baseline, Text as Label, TextStyle, TextStyleBuilder},
+    text::{Alignment, Baseline, Text as Label, TextStyle, TextStyleBuilder},
 };
 use heapless::{CapacityError, String};
 use profont::PROFONT_9_POINT;
@@ -43,6 +43,13 @@ impl<const N: usize> Text<N> {
         self.style = style;
         self.dirty = true;
         self
+    }
+
+    /// Keep the selected edge or center at the widget's x coordinate as the text changes.
+    pub fn with_alignment(self, alignment: Alignment) -> Self {
+        let mut style = self.style;
+        style.alignment = alignment;
+        self.with_style(style)
     }
 
     pub fn set_text(&mut self, value: &str) -> Result<(), CapacityError> {
