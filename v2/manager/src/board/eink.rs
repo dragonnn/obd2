@@ -27,7 +27,7 @@ pub const WIDTH: u32 = 122;
 pub const HEIGHT: u32 = 250;
 const ROW_BYTES: usize = WIDTH.div_ceil(8) as usize;
 pub const FRAME_BYTES: usize = ROW_BYTES * HEIGHT as usize;
-const MAX_PARTIAL_REFRESHES: u8 = 5;
+const MAX_PARTIAL_REFRESHES: u8 = 20;
 const MAX_FULL_REFRESH_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 pub const REFRESH_TIMEOUT: Duration = Duration::from_secs(30);
 

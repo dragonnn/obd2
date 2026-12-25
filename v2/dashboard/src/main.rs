@@ -28,7 +28,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (app_context, handles) = context::AppContext::new();
 
     // Keep the runtime alive for the whole UI session; dropping it aborts RPC.
-    let _runtime = runtime::start(app_context.clone(), handles)?;
+    let runtime = runtime::start(app_context.clone(), handles)?;
 
     board::configure_backend();
     board::touch_install();
@@ -67,9 +67,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         board::spawn_system_action("system shutdown", "/sbin/poweroff", &[]);
     });
     ui.on_brightness_changed(board::write_brightness);
-    ui::bind_logs_to_ui(logs, &ui);
 
-    // Keep the feed future alive until the end of the UI session.
+    // Let futures on Slint's main thread use the runtime's Tokio timers.
+    let _guard = runtime.enter();
+    let _log_feed = ui::bind_logs_to_ui(&logs, &ui);
     let _ui_feed = ui::bind_obd2_to_ui(app_context.clone(), &ui);
     let _wifi_feed = ui::bind_wifi_to_ui(&app_context, &ui);
     let _radio_feed = ui::bind_radio_to_ui(&app_context, &ui);

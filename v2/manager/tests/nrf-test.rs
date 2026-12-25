@@ -242,6 +242,37 @@ mod tests {
 
     #[test]
     #[timeout(60)]
+    async fn eink_parked_power_cycle() {
+        use manager::board::eink::DisplayRotation;
+
+        use crate::widgets::{Panel, Text, Widget};
+
+        let mut display = board::setup().eink;
+        display.set_rotation(DisplayRotation::Rotate90);
+        display.clear(BinaryColor::On).unwrap();
+        defmt::unwrap!(display.init().await);
+        defmt::unwrap!(display.flush_full().await);
+        let mut panel = Panel::new(0, 0);
+        panel.set_charge(None, None);
+        assert!(defmt::unwrap!(panel.draw(&mut display).await));
+        let pid = types::Icu2Pid { front_door_driver_side_open: true, ..Default::default() };
+        panel.set_car(Some(&pid));
+        assert!(defmt::unwrap!(panel.draw(&mut display).await));
+
+        // Cross the five-partial limit without redrawing the car. Only the footer should change.
+        let mut footer = Text::<24>::new(6, 103);
+        defmt::info!("Check that the lower front door remains open through all seven power cycles");
+        for cycle in 1..=7 {
+            defmt::unwrap!(display.power_off().await);
+            Timer::after_secs(2).await;
+            footer.set_text(&heapless::format!(24; "Power cycle {cycle}/7").unwrap()).unwrap();
+            assert!(defmt::unwrap!(footer.draw(&mut display).await));
+        }
+        defmt::unwrap!(display.power_off().await);
+    }
+
+    #[test]
+    #[timeout(60)]
     async fn eink_refresh_budget() {
         let mut display = board::setup().eink;
         display.clear(BinaryColor::On).unwrap();

@@ -1,10 +1,10 @@
 use std::collections::VecDeque;
 use std::ffi::CStr;
 use std::io;
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use syslog_tracing::{Facility, Options, Syslog};
+use tokio::sync::watch;
 use tracing::{Event, Subscriber};
 use tracing_subscriber::fmt::format::{DefaultFields, FormatFields, Writer};
 use tracing_subscriber::fmt::writer::{BoxMakeWriter, MakeWriterExt};
@@ -19,33 +19,24 @@ const LOG_CAPACITY: usize = 100;
 #[derive(Clone)]
 pub(crate) struct LogBuffer {
     start: Instant,
-    history: Arc<Mutex<History>>,
-}
-
-struct History {
-    entries: VecDeque<LogEntry>,
-    changed: bool,
+    history: watch::Sender<VecDeque<LogEntry>>,
 }
 
 impl LogBuffer {
     pub(crate) fn new() -> Self {
         Self {
             start: Instant::now(),
-            history: Arc::new(Mutex::new(History {
-                entries: VecDeque::with_capacity(LOG_CAPACITY),
-                changed: false,
-            })),
+            history: watch::Sender::new(VecDeque::with_capacity(LOG_CAPACITY)),
         }
     }
 
-    // The UI is the only reader. Skip rebuilding its model on idle ticks.
-    pub(crate) fn snapshot_if_changed(&self) -> Option<Vec<LogEntry>> {
-        let mut history = self.history.lock().unwrap();
-        if !history.changed {
-            return None;
+    pub(crate) fn subscribe(&self) -> watch::Receiver<VecDeque<LogEntry>> {
+        let mut updates = self.history.subscribe();
+        // Include events emitted before Slint started.
+        if !updates.borrow().is_empty() {
+            updates.mark_changed();
         }
-        history.changed = false;
-        Some(history.entries.iter().cloned().collect())
+        updates
     }
 }
 
@@ -62,12 +53,12 @@ impl<S: Subscriber> Layer<S> for LogBuffer {
             source: meta.target().rsplit("::").next().unwrap_or_default().into(),
             message: message.into(),
         };
-        let mut history = self.history.lock().unwrap();
-        if history.entries.len() == LOG_CAPACITY {
-            history.entries.pop_back();
-        }
-        history.entries.push_front(entry);
-        history.changed = true;
+        self.history.send_modify(|entries| {
+            if entries.len() == LOG_CAPACITY {
+                entries.pop_back();
+            }
+            entries.push_front(entry);
+        });
     }
 }
 
@@ -119,31 +110,36 @@ mod tests {
             warn!(target: "other", "unrelated");
         });
 
-        let entries = logs.snapshot_if_changed().unwrap();
+        let mut updates = logs.subscribe();
+        assert!(updates.has_changed().unwrap());
+        let entries = updates.borrow_and_update();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[1].message, "Connected");
         assert_eq!(entries[0].level, "TRACE");
         assert_eq!(entries[0].source, "rpc");
         assert_eq!(entries[0].message, "Answered host probe id=42");
-        assert!(logs.snapshot_if_changed().is_none());
+        drop(entries);
+        assert!(!updates.has_changed().unwrap());
     }
 
     #[test]
     fn keeps_the_latest_events_across_refreshes_in_newest_first_order() {
         let logs = LogBuffer::new();
+        let mut updates = logs.subscribe();
         let subscriber = tracing_subscriber::registry().with(logs.clone());
         tracing::subscriber::with_default(subscriber, || {
             for id in 0..LOG_CAPACITY {
                 info!("{id}");
             }
-            assert_eq!(logs.snapshot_if_changed().unwrap().len(), LOG_CAPACITY);
+            assert_eq!(updates.borrow_and_update().len(), LOG_CAPACITY);
             warn!("newest");
         });
 
-        let entries = logs.snapshot_if_changed().unwrap();
+        assert!(updates.has_changed().unwrap());
+        let entries = updates.borrow_and_update();
         assert_eq!(entries.len(), LOG_CAPACITY);
         assert_eq!(entries[0].level, "WARN");
         assert_eq!(entries[0].message, "newest");
-        assert_eq!(entries.last().unwrap().message, "1");
+        assert_eq!(entries.back().unwrap().message, "1");
     }
 }

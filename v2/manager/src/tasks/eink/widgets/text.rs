@@ -7,8 +7,8 @@ use embedded_graphics::{
 use heapless::{CapacityError, String};
 use profont::PROFONT_9_POINT;
 
-use super::{BACKGROUND, FOREGROUND, Widget};
-use crate::board::eink::{Eink, PartialUpdateError};
+use super::{BACKGROUND, Canvas, FOREGROUND, Widget};
+use crate::board::eink::PartialUpdateError;
 
 /// A fixed anchor and a growing refresh area. N is the UTF-8 byte capacity.
 pub struct Text<const N: usize = 64> {
@@ -62,7 +62,7 @@ impl<const N: usize> Text<N> {
 }
 
 impl<const N: usize> Widget for Text<N> {
-    async fn draw(&mut self, eink: &mut Eink) -> Result<bool, PartialUpdateError> {
+    async fn draw(&mut self, eink: &mut impl Canvas) -> Result<bool, PartialUpdateError> {
         if !self.dirty {
             return Ok(false);
         }

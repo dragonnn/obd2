@@ -136,10 +136,17 @@ fn reporting_session() {
     poll(90_000);
     // Both producers can update the store before the first car state arrives.
     block_on(local_can.send(speed(10)));
+    let get_speed = || match block_on(get_pid(PidKind::VehicleSpeedPid)) {
+        Some((Pid::VehicleSpeedPid(pid), at)) => (pid.vehicle_speed, at),
+        _ => panic!("missing speed reading"),
+    };
+    assert_eq!(get_speed(), (10, Instant::now()));
     assert!(!STORE.try_lock().unwrap().pending_reports().is_empty());
     block_on(dashboard.send(speed(20)));
+    let updated = Instant::now();
     notify_obd2_pids_refreshed();
     poll(15_000);
+    assert_eq!(get_speed(), (20, updated));
     assert!(OUT.is_empty());
     state(State::IgnitionOn);
     poll(0);

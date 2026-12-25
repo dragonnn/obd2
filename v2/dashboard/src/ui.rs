@@ -1,12 +1,16 @@
+use std::collections::VecDeque;
 use std::rc::Rc;
+use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use strum::IntoEnumIterator;
+use tokio::sync::watch;
+use tokio::time::Instant;
 use types::{Pid, PidKind};
 
 use crate::can::obd2::{Obd2Event, Obd2PidSets};
 use crate::context::AppContext;
-use crate::{AppWindow, DebugCard, DebugField};
+use crate::{AppWindow, DebugCard, DebugField, LogEntry};
 
 /// Bridges the OBD2 PID store into the Slint UI.
 ///
@@ -203,15 +207,80 @@ fn apply(ui: &AppWindow, pid: &Pid, state: &mut UiState) {
     }
 }
 
-pub fn bind_logs_to_ui(logs: crate::logging::LogBuffer, ui: &AppWindow) {
+pub fn bind_logs_to_ui(logs: &crate::logging::LogBuffer, ui: &AppWindow) -> slint::JoinHandle<()> {
     let view = ui.global::<crate::Logs>();
     let rows = Rc::new(VecModel::default());
     view.set_entries(rows.clone().into());
-    view.on_refresh(move || {
-        if let Some(entries) = logs.snapshot_if_changed() {
-            rows.set_vec(entries);
-        }
+    let (set_live, live) = watch::channel(false);
+    view.on_live_changed(move |active| {
+        set_live.send_replace(active);
     });
+    slint::spawn_local(feed_logs(logs.subscribe(), live, rows))
+        .expect("spawn on the Slint event loop")
+}
+
+async fn feed_logs(
+    mut updates: watch::Receiver<VecDeque<LogEntry>>,
+    mut live: watch::Receiver<bool>,
+    rows: Rc<VecModel<LogEntry>>,
+) {
+    const FRAME_INTERVAL: Duration = Duration::from_millis(40); // 25 fps
+    let mut next_frame = Instant::now();
+    while updates.changed().await.is_ok() {
+        if Instant::now() < next_frame {
+            tokio::time::sleep_until(next_frame).await;
+        }
+        if live.wait_for(|&active| active).await.is_err() {
+            break;
+        }
+        // Consume the whole burst, releasing the watch lock before notifying Slint.
+        let entries = updates
+            .borrow_and_update()
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        rows.set_vec(entries);
+        next_frame = Instant::now() + FRAME_INTERVAL;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn live_logs_coalesce_bursts_and_catch_up_after_scrolling() {
+    use tokio::task::{LocalSet, yield_now};
+    use tokio::time::advance;
+    use tracing_subscriber::layer::SubscriberExt;
+
+    let logs = crate::logging::LogBuffer::new();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(logs.clone()));
+    let rows = Rc::new(VecModel::default());
+    let (active, live) = watch::channel(true);
+    let tasks = LocalSet::new();
+    tasks.spawn_local(feed_logs(logs.subscribe(), live, rows.clone()));
+    tasks
+        .run_until(async {
+            info!("first");
+            yield_now().await;
+            assert_eq!(rows.row_count(), 1);
+
+            info!("second");
+            info!("third");
+            advance(Duration::from_millis(39)).await;
+            assert_eq!(rows.row_count(), 1);
+            advance(Duration::from_millis(1)).await;
+            yield_now().await;
+            assert_eq!(rows.row_count(), 3);
+            assert_eq!(rows.row_data(0).unwrap().message, "third");
+
+            active.send_replace(false);
+            info!("while paused");
+            advance(Duration::from_secs(1)).await;
+            assert_eq!(rows.row_count(), 3);
+            active.send_replace(true);
+            yield_now().await;
+            assert_eq!(rows.row_data(0).unwrap().message, "while paused");
+        })
+        .await;
 }
 
 // Signal carries the magnitude of a negative LTE RSRP reading.

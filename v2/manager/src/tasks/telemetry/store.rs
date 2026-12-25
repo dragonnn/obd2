@@ -23,7 +23,6 @@ pub struct PidReading {
     pub pid: Pid,
     #[allow(dead_code, reason = "Retained for source tracking across Dashboard and local CAN updates")]
     pub source: Source,
-    #[allow(dead_code, reason = "Retained for freshness checks when reporting is connected")]
     pub observed_at: Instant,
     // A sample stays new until it is successfully queued for transmission.
     new: Cell<bool>,
@@ -75,6 +74,10 @@ impl PidReports {
         self.errors.insert(error).unwrap();
     }
 
+    pub(super) fn get(&self, kind: PidKind) -> Option<&PidReading> {
+        self.readings.iter().find(|r| PidKind::from(&r.pid) == kind)
+    }
+
     // Replacing a reading can move other entries. Freeze the kinds for this
     // interval and resolve each to its latest sample when space opens.
     pub(super) fn pending_reports(&self) -> PendingPidReports {
@@ -86,7 +89,7 @@ impl PidReports {
 
     pub(super) fn queue_next_frame(&mut self, pending: &mut PendingPidReports, output: DynamicSender<'_, TxFrame>) {
         if let Some(&kind) = pending.kinds.last() {
-            let reading = self.readings.iter().find(|r| PidKind::from(&r.pid) == kind).unwrap();
+            let reading = self.get(kind).unwrap();
             if output.try_send(TxFrame::Obd2Pid(reading.pid.clone())).is_ok() {
                 reading.new.set(false);
                 pending.kinds.pop();

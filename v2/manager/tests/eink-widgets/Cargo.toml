@@ -16,3 +16,4 @@ embedded-graphics = "0.8.2"
 epdsi = { path = "../../../crates/epdsi", default-features = false, features = ["graphics"] }
 heapless = "0.9.4"
 profont = "0.7.0"
+types = { path = "../../../crates/types", default-features = false, features = ["std", "id_obd2dashboard"] }

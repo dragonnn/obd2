@@ -2,15 +2,24 @@
 
 use embedded_graphics::pixelcolor::BinaryColor;
 
-use crate::board::eink::{Eink, PartialUpdateError};
+use crate::board::eink::PartialUpdateError;
 
+mod car;
+mod charge;
+mod drawing;
+mod panel;
 mod text;
+
+pub use car::Car;
+pub use charge::Charge;
+pub use drawing::Canvas;
+pub use panel::Panel;
 pub use text::Text;
 
 pub const BACKGROUND: BinaryColor = BinaryColor::On;
 const FOREGROUND: BinaryColor = BinaryColor::Off;
 
 pub trait Widget {
-    /// Returns true if the widget refreshed the panel. Unchanged widgets leave it asleep.
-    async fn draw(&mut self, eink: &mut Eink) -> Result<bool, PartialUpdateError>;
+    /// Draw changed pixels and refresh the target. Returns false if nothing was drawn.
+    async fn draw(&mut self, eink: &mut impl Canvas) -> Result<bool, PartialUpdateError>;
 }

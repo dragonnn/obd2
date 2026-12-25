@@ -7,7 +7,7 @@ use hsmc::{Duration, statechart};
 pub use store::Source;
 use store::{PendingPidReports, PidReports};
 pub use temperature::TemperatureControl;
-use types::{Pid, PidError, State, TxFrame};
+use types::{Pid, PidError, PidKind, State, TxFrame};
 
 use crate::prelude::{Obd2RefreshReceiver, RadioSender, radio_event_sender, subscribe_to_obd2_refreshes};
 
@@ -21,6 +21,11 @@ const PARKED_INTERVAL: Duration = Duration::from_secs(60);
 const FRAME_GAP: TimeDuration = TimeDuration::from_millis(25);
 
 static STORE: Mutex<CriticalSectionRawMutex, PidReports> = Mutex::new(PidReports::new());
+
+/// Read a sample from either PID source without consuming its pending radio report.
+pub async fn get_pid(kind: PidKind) -> Option<(Pid, Instant)> {
+    STORE.lock().await.get(kind).map(|r| (r.pid.clone(), r.observed_at))
+}
 
 /// Coalesce updates by PID kind without pushing each sample through the HSM queue.
 #[derive(Clone, Copy)]

@@ -11,7 +11,7 @@ export struct LogEntry {
 
 export global Logs {
     in property <[LogEntry]> entries;
-    callback refresh();
+    callback live-changed(bool);
 }
 
 component LogRow inherits HorizontalLayout {
@@ -64,23 +64,14 @@ component LogRow inherits HorizontalLayout {
 
 export component LogsPage inherits Rectangle {
     callback back();
-    private property <bool> live: list.content-y >= 0px;
-
-    function show-latest() {
-        list.content-y = 0px;
-        Logs.refresh();
-    }
+    private property <bool> live: root.visible && list.content-y >= 0px;
 
     changed visible => {
-        if root.visible { root.show-latest(); }
+        if root.visible { list.content-y = 0px; }
     }
 
     // Keep the text still while reading history. Capture continues in Rust.
-    Timer {
-        interval: 500ms;
-        running: root.visible && root.live;
-        triggered => { Logs.refresh(); }
-    }
+    changed live => { Logs.live-changed(root.live); }
 
     header := Rectangle {
         y: 0px;
@@ -122,7 +113,7 @@ export component LogsPage inherits Rectangle {
             }
             TouchArea {
                 enabled: !root.live;
-                clicked => { root.show-latest(); }
+                clicked => { list.content-y = 0px; }
             }
         }
     }
