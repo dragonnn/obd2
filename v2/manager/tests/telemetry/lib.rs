@@ -273,14 +273,18 @@ fn reporting_session() {
     poll(0);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOff));
     poll(0);
-    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(shutdown));
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(shutdown.clone()));
     poll(25);
     assert!(matches!(
         OUT.try_receive().unwrap(),
         TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 50 }))
     ));
     poll(25);
+    // Keep the last PID queued until the modem disconnect is due.
+    poll(25);
     assert!(matches!(OUT.try_receive().unwrap(), TxFrame::Obd2Pid(Pid::OnBoardChargerPid(_))));
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::Shutdown);
     poll(25);
     assert!(OUT.is_empty());
     block_on(dashboard.send(speed(60)));
@@ -308,6 +312,28 @@ fn reporting_session() {
         OUT.try_receive().unwrap(),
         TxFrame::Obd2Pid(Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 70 }))
     ));
+
+    // An empty final flush still disconnects the modem.
+    state(shutdown.clone());
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(shutdown.clone()));
+    poll(25);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::Shutdown);
+    state(State::IgnitionOn);
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOn));
+
+    // Waking while the radio queue is full cancels the unsent disconnect.
+    state(shutdown.clone());
+    poll(0);
+    poll(25);
+    state(State::IgnitionOn);
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(shutdown.clone()));
+    poll(0);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::State(State::IgnitionOn));
+    poll(25);
+    assert!(OUT.is_empty());
 
     // Start polling the real sampler with a simulated sensor. No placeholder was sent before its first read.
     let mut sensor = board::Temperature;
@@ -364,7 +390,6 @@ fn reporting_session() {
     poll(1_000);
     sample();
     assert_eq!(temperature.get(), Some(-0.25));
-    let shutdown = State::Shutdown(core::time::Duration::from_secs(300));
     state(shutdown.clone());
     poll(0);
     assert_eq!(temperature.get(), Some(-0.25));
@@ -374,6 +399,8 @@ fn reporting_session() {
     assert_eq!(temperature.get(), Some(-0.25));
     poll(25);
     assert_eq!(OUT.try_receive().unwrap(), TxFrame::Temperature(-0.25));
+    poll(25);
+    assert_eq!(OUT.try_receive().unwrap(), TxFrame::Shutdown);
     poll(60_000);
     sample();
     assert_eq!(temperature.get(), Some(-0.25));

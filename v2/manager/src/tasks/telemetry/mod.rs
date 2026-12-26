@@ -69,8 +69,15 @@ pub struct TelemetryContext {
 struct Flush {
     pending: PendingPidReports,
     temperature: Option<f32>,
+    shutdown_pending: bool,
     started_at: Instant,
     next_frame: Instant,
+}
+
+impl Flush {
+    fn is_empty(&self) -> bool {
+        self.pending.is_empty() && self.temperature.is_none() && !self.shutdown_pending
+    }
 }
 
 statechart! {
@@ -162,13 +169,15 @@ impl TelemetryActions for TelemetryActionContext<'_> {
         } else if let Some(flush) = &mut self.flush {
             if !flush.pending.is_empty() {
                 STORE.lock().await.queue_next_frame(&mut flush.pending, output.into());
-            } else if let Some(celsius) = flush.temperature
-                && output.try_send(TxFrame::Temperature(celsius)).is_ok()
-            {
-                info!("telemetry queued die temperature average {} C", celsius);
-                flush.temperature = None;
+            } else if let Some(celsius) = flush.temperature {
+                if output.try_send(TxFrame::Temperature(celsius)).is_ok() {
+                    info!("telemetry queued die temperature average {} C", celsius);
+                    flush.temperature = None;
+                }
+            } else if flush.shutdown_pending {
+                flush.shutdown_pending = output.try_send(TxFrame::Shutdown).is_err();
             }
-            if flush.pending.is_empty() && flush.temperature.is_none() {
+            if flush.is_empty() {
                 info!("telemetry flush queued in {} ms", flush.started_at.elapsed().as_millis());
                 self.flush = None;
             } else {
@@ -204,17 +213,19 @@ impl TelemetryContext {
         // Already queued readings are marked clean. Include any new kinds that
         // arrived while the previous flush was waiting for radio queue space.
         let pending = STORE.lock().await.pending_reports();
+        let shutdown_pending = matches!(self.state, Some(State::Shutdown(_)));
         // An empty OBD2 cycle must leave the early flush available for the first successful poll.
-        if !self.flushed_in_mode && pending.is_empty() && !matches!(self.state, Some(State::Shutdown(_))) {
+        if !self.flushed_in_mode && pending.is_empty() && !shutdown_pending {
             return;
         }
-        let temperature = self.temperature.get();
-        self.flush = (!pending.is_empty() || temperature.is_some()).then(|| Flush {
+        let flush = Flush {
             pending,
-            temperature,
+            temperature: self.temperature.get(),
+            shutdown_pending,
             started_at,
             next_frame: Instant::now() + FRAME_GAP,
-        });
+        };
+        self.flush = (!flush.is_empty()).then_some(flush);
         self.flushed_in_mode = true;
     }
 }
@@ -227,6 +238,13 @@ impl TelemetryIdleActions for TelemetryActionContext<'_> {
 
 impl TelemetryReportingActions for TelemetryActionContext<'_> {
     async fn start_sampling(&mut self) {
+        // A wakeup cancels a disconnect still waiting for radio queue space.
+        if let Some(flush) = &mut self.flush {
+            flush.shutdown_pending = false;
+            if flush.is_empty() {
+                self.flush = None;
+            }
+        }
         self.temperature.start();
     }
 

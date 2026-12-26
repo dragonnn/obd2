@@ -46,8 +46,6 @@ outgoing messages.
 ──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   Medium      Wakeup reporting                Legacy reported timer, ignition pin and normal wakeup reasons.
 ──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  Medium      Explicit modem shutdown         Manager sends State::Shutdown, but omits the separate TxFrame::Shutdown that triggers immediate modem disconnection.
-──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   Medium      PID debug failure indication    Legacy displayed None for failed requests. New debug cards retain previous successful values.
 ──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   Low         OBD2 initialization LED         Legacy changed its blinking frequency after successful initialization.
@@ -108,9 +106,10 @@ Three things particularly stand out.
 • Logs, PID debugging, screen brightness and restart controls
 • Adaptive 5/15/30/60-minute parked polling intervals
 • Charging detection and temperature telemetry
+• Explicit modem disconnect after the final shutdown telemetry
 
 The old standalone AC page was essentially an unfinished snowflake icon. I wouldn't count that as a meaningful loss.
 
-My recommended order would be charging information on e-ink, invalid/stale reading handling, PID error telemetry, modem shutdown signaling, then panic and wakeup reporting.
+My recommended order would be charging information on e-ink, invalid/stale reading handling, PID error telemetry, then panic and wakeup reporting.
 
 This was a source-level audit. I haven't tested either implementation against the car, and no files were changed.
