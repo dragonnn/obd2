@@ -1,15 +1,10 @@
-use core::{
-    cell::Cell,
-    hash::{Hash, Hasher},
-};
-
 use embassy_sync::channel::DynamicSender;
 use embassy_time::Instant;
-use heapless::{Vec, index_set::FnvIndexSet};
+use heapless::{Vec, index_map::FnvIndexMap, index_set::FnvIndexSet};
 use strum::EnumCount;
 use types::{Pid, PidError, PidKind, TxFrame};
 
-// FnvIndexSet requires a power-of-two capacity.
+// The heapless map and set require a power-of-two capacity.
 const PID_CAPACITY: usize = Pid::COUNT.next_power_of_two();
 const ERROR_CAPACITY: usize = PidError::COUNT.next_power_of_two();
 
@@ -25,22 +20,8 @@ pub struct PidReading {
     pub source: Source,
     pub observed_at: Instant,
     // A sample stays new until it is successfully queued for transmission.
-    new: Cell<bool>,
+    new: bool,
 }
-
-impl Hash for PidReading {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.pid.hash(state);
-    }
-}
-
-impl PartialEq for PidReading {
-    fn eq(&self, other: &Self) -> bool {
-        self.pid == other.pid
-    }
-}
-
-impl Eq for PidReading {}
 
 pub(super) struct PendingPidReports {
     kinds: Vec<PidKind, { Pid::COUNT }>,
@@ -54,47 +35,54 @@ impl PendingPidReports {
 }
 
 pub(super) struct PidReports {
-    readings: FnvIndexSet<PidReading, PID_CAPACITY>,
+    readings: FnvIndexMap<PidKind, PidReading, PID_CAPACITY>,
     errors: FnvIndexSet<PidError, ERROR_CAPACITY>,
 }
 
 impl PidReports {
     pub const fn new() -> Self {
-        Self { readings: FnvIndexSet::new(), errors: FnvIndexSet::new() }
+        Self { readings: FnvIndexMap::new(), errors: FnvIndexSet::new() }
     }
 
     pub fn update(&mut self, source: Source, pid: Pid) {
-        let reading = PidReading { pid, source, observed_at: Instant::now(), new: Cell::new(true) };
-        // Inserting an equal key alone would keep the previous sample.
-        self.readings.swap_remove(&reading);
-        assert!(self.readings.insert(reading).is_ok());
+        let kind = PidKind::from(&pid);
+        let reading = PidReading { pid, source, observed_at: Instant::now(), new: true };
+        assert!(self.readings.insert(kind, reading).is_ok());
     }
 
     pub fn record_error(&mut self, error: PidError) {
+        if let Some(kind) = error.kind() {
+            self.readings.swap_remove(&kind);
+        }
         self.errors.insert(error).unwrap();
     }
 
     pub(super) fn get(&self, kind: PidKind) -> Option<&PidReading> {
-        self.readings.iter().find(|r| PidKind::from(&r.pid) == kind)
+        self.readings.get(&kind)
     }
 
-    // Replacing a reading can move other entries. Freeze the kinds for this
-    // interval and resolve each to its latest sample when space opens.
+    // Resolve each kind when space opens in the radio queue.
     pub(super) fn pending_reports(&self) -> PendingPidReports {
         let mut kinds: Vec<_, { Pid::COUNT }> =
-            self.readings.iter().filter(|r| r.new.get()).map(|r| PidKind::from(&r.pid)).collect();
+            self.readings.iter().filter(|(_, r)| r.new).map(|(&kind, _)| kind).collect();
         kinds.reverse();
         PendingPidReports { kinds, errors_left: self.errors.len() }
     }
 
     pub(super) fn queue_next_frame(&mut self, pending: &mut PendingPidReports, output: DynamicSender<'_, TxFrame>) {
-        if let Some(&kind) = pending.kinds.last() {
-            let reading = self.get(kind).unwrap();
+        while let Some(&kind) = pending.kinds.last() {
+            let Some(reading) = self.readings.get_mut(&kind) else {
+                // A failed request removed this reading during the flush.
+                pending.kinds.pop();
+                continue;
+            };
             if output.try_send(TxFrame::Obd2Pid(reading.pid.clone())).is_ok() {
-                reading.new.set(false);
+                reading.new = false;
                 pending.kinds.pop();
             }
-        } else if pending.errors_left > 0 {
+            return;
+        }
+        if pending.errors_left > 0 {
             let error = self.errors.first().unwrap().clone();
             if output.try_send(TxFrame::Obd2PidError(error.clone())).is_ok() {
                 self.errors.shift_remove(&error);

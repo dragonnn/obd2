@@ -12,8 +12,8 @@ use postcard_rpc::header::{VarSeq, VarSeqKind};
 use postcard_rpc::host_client::{HostClient, HostErr, IoClosed, MultiSubRxError};
 use postcard_rpc::standard_icd::WireError;
 use protocol::{
-    HostAliveEndpoint, HostProbeTopic, Obd2PidTopic, Obd2PidsRefreshedTopic, RadioEventTopic,
-    RadioRxTopic, RadioTxTopic, ShutdownAckEndpoint, ShutdownRequestTopic,
+    HostAliveEndpoint, HostProbeTopic, Obd2PidErrorTopic, Obd2PidTopic, Obd2PidsRefreshedTopic,
+    RadioEventTopic, RadioRxTopic, RadioTxTopic, ShutdownAckEndpoint, ShutdownRequestTopic,
 };
 use tokio::sync::{broadcast, watch};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -138,7 +138,8 @@ async fn publish_pids(
             // Publish queued readings before announcing their completed refresh.
             biased;
             update = pid_updates.recv() => match update {
-                Ok(pid) => client.publish::<Obd2PidTopic>(VarSeq::Seq4(seq), &pid).await?,
+                Ok(Ok(pid)) => client.publish::<Obd2PidTopic>(VarSeq::Seq4(seq), &pid).await?,
+                Ok(Err(error)) => client.publish::<Obd2PidErrorTopic>(VarSeq::Seq4(seq), &error).await?,
                 Err(broadcast::error::RecvError::Lagged(dropped)) => {
                     warn!(dropped, "Dropped stale OBD2 PID updates on UART");
                 }

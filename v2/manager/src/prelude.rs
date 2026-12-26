@@ -3,7 +3,7 @@ pub use types::RxFrame as RadioEvent;
 pub use crate::tasks::{
     can::obd2::{
         Obd2Event, Obd2PidSets, Obd2StateSender as Obd2Sender,
-        refresh::{Obd2RefreshReceiver, notify_obd2_pids_refreshed, subscribe_to_obd2_refreshes},
+        refresh::{Obd2RefreshReceiver, Obd2RefreshSender, sender as obd2_refresh_sender, subscribe_to_obd2_refreshes},
         sender as obd2_event_sender,
     },
     car::state::{CarEvent, CarSender, sender as car_event_sender},

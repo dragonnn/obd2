@@ -1,3 +1,4 @@
+import { PidAvailable } from "availability.slint";
 import { Reading } from "reading.slint";
 
 component IceMotor inherits Rectangle {
@@ -92,6 +93,7 @@ export component MotorsWidget inherits Rectangle {
     clip: true;
 
     electric := ElectricMotor {
+        visible: PidAvailable.battery && PidAvailable.fuel;
         x: root.drawing-x;
         y: root.drawing-y;
         width: root.electric-width;
@@ -115,6 +117,7 @@ export component MotorsWidget inherits Rectangle {
     }
 
     ice := IceMotor {
+        visible: PidAvailable.fuel;
         x: root.drawing-x + root.electric-width;
         y: root.drawing-y;
         width: root.ice-width;
@@ -123,6 +126,7 @@ export component MotorsWidget inherits Rectangle {
     }
 
     Reading {
+        visible: PidAvailable.battery;
         x: 0px;
         y: root.height - root.label-height;
         width: root.width;

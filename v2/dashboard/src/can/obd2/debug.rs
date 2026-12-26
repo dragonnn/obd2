@@ -41,9 +41,13 @@ impl super::Obd2StateDebugActions for super::Obd2StateDebugActionContext<'_> {
 impl Obd2Context {
     async fn poll_debug<P: PidTrait + 'static>(&mut self) {
         let mut frames = Vec::new();
-        if let Some(pid) = self.obd2.handle_type::<P>(Some(&mut frames)).await {
-            *self.app_context.obd2_pid_debug.lock().await = Some((pid, frames));
+        if let Some(result) = self.obd2.handle_type::<P>(Some(&mut frames)).await {
+            let success = result.is_ok();
+            self.app_context.update_obd2_pid(result, Some(frames)).await;
             self.app_context.notify_obd2_pids_refreshed();
+            if success {
+                tokio::time::sleep(super::PID_GAP).await;
+            }
         }
     }
 }

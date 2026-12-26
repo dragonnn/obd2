@@ -12,7 +12,7 @@
 #![no_std]
 
 use postcard_rpc::{TopicDirection, endpoints, topics};
-use types::{Pid, RxFrame};
+use types::{Pid, PidError, RxFrame};
 
 pub const MAX_ECHO_BYTES: usize = 128;
 
@@ -38,6 +38,7 @@ topics! {
     | TopicTy                | MessageTy | Path                            |
     | -------                | --------- | ----                            |
     | Obd2PidTopic           | Pid       | "dashboard/obd2-pid"            |
+    | Obd2PidErrorTopic      | PidError  | "dashboard/obd2-pid-error"      |
     | Obd2PidsRefreshedTopic | ()        | "dashboard/obd2-pids-refreshed" |
 }
 

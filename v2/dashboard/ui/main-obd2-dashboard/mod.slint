@@ -1,3 +1,4 @@
+import { PidAvailable } from "availability.slint";
 import { BatteryWidget } from "battery.slint";
 import { EnergyFlow } from "energy-flow.slint";
 import { MotorsWidget } from "motors.slint";
@@ -57,6 +58,7 @@ export component MainObd2Dashboard inherits Rectangle {
     }
 
     BatteryWidget {
+        visible: PidAvailable.battery;
         x: 13px;
         // Center the terminal on the energy-flow arrows at y = 106px.
         y: 26px;
@@ -71,6 +73,7 @@ export component MainObd2Dashboard inherits Rectangle {
     }
 
     EnergyFlow {
+        visible: PidAvailable.battery;
         x: 323px; y: 37px;
         width: 118px; height: 106px;
         power-kw: root.battery-power-kw;
@@ -78,6 +81,7 @@ export component MainObd2Dashboard inherits Rectangle {
     }
 
     CoolantGauge {
+        visible: PidAvailable.coolant;
         x: motors.x + (motors.width - self.width) / 2;
         y: 134px;
         width: 196px; height: 60px;

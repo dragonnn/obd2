@@ -23,11 +23,11 @@ use postcard_rpc::{
     },
 };
 use protocol::{
-    ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, Obd2PidTopic, Obd2PidsRefreshedTopic, RadioEventTopic,
-    RadioRxTopic, RadioTxTopic, ShutdownAckEndpoint,
+    ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, Obd2PidErrorTopic, Obd2PidTopic, Obd2PidsRefreshedTopic,
+    RadioEventTopic, RadioRxTopic, RadioTxTopic, ShutdownAckEndpoint,
 };
 use static_cell::ConstStaticCell;
-use types::Pid;
+use types::{Pid, PidError};
 
 use crate::{
     board::{DashboardUart, DashboardUartRx, DashboardUartTx},
@@ -48,6 +48,7 @@ static RX_FRAME: ConstStaticCell<[u8; FRAME_BYTES]> = ConstStaticCell::new([0; F
 pub struct RpcContext {
     car_event_sender: CarSender,
     telemetry_update_pid_sender: TelemetryUpdatePidSender,
+    obd2_refresh_sender: Obd2RefreshSender,
 }
 
 // The dispatcher uses these macros in const expressions. Override defmt's
@@ -80,6 +81,7 @@ define_dispatch! {
         | TopicTy                | kind     | handler                       |
         | -------                | ----     | -------                       |
         | Obd2PidTopic           | async    | dashboard_obd2_pid            |
+        | Obd2PidErrorTopic      | async    | dashboard_obd2_pid_error      |
         | Obd2PidsRefreshedTopic | blocking | dashboard_obd2_pids_refreshed |
     };
     topics_out: {
@@ -98,8 +100,12 @@ async fn dashboard_obd2_pid(context: &mut RpcContext, _header: VarHeader, pid: P
     }
 }
 
-fn dashboard_obd2_pids_refreshed(_context: &mut RpcContext, _header: VarHeader, (): (), _tx: &RpcSender) {
-    notify_obd2_pids_refreshed();
+async fn dashboard_obd2_pid_error(context: &mut RpcContext, _header: VarHeader, error: PidError, _tx: &RpcSender) {
+    context.telemetry_update_pid_sender.send_error(error).await;
+}
+
+fn dashboard_obd2_pids_refreshed(context: &mut RpcContext, _header: VarHeader, (): (), _tx: &RpcSender) {
+    context.obd2_refresh_sender.send(());
 }
 
 async fn host_alive(_context: &mut RpcContext, _header: VarHeader, id: ControlId) {
@@ -116,6 +122,7 @@ pub fn init(uart: &DashboardUart, spawner: Spawner) -> (RpcServer, RpcSender) {
     let rpc_context = RpcContext {
         car_event_sender: car_event_sender(),
         telemetry_update_pid_sender: telemetry_update_pid_sender(TelemetryPidSource::Dashboard),
+        obd2_refresh_sender: obd2_refresh_sender(),
     };
     let dispatcher = RpcDispatcher::new(rpc_context, spawner.into());
     let key_kind = dispatcher.min_key_len();

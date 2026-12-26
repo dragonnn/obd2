@@ -31,14 +31,13 @@ pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHa
     let debug_model = Rc::new(VecModel::from(
         debug_kinds
             .iter()
-            .map(|kind| DebugCard {
-                name: format!("{kind:?}").into(),
-                ..DebugCard::default()
-            })
+            .copied()
+            .map(empty_card)
             .collect::<Vec<_>>(),
     ));
     ui.set_debug_cards(ModelRc::from(Rc::clone(&debug_model)));
 
+    let selection_model = Rc::clone(&debug_model);
     let selection_context = app_context.clone();
     let selection_kinds = Rc::clone(&debug_kinds);
     ui.on_debug_selection_changed(move |index| {
@@ -47,6 +46,7 @@ pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHa
                 .obd2_pids_events
                 .send(Obd2Event::SelectSet(Obd2PidSets::IgnitionOn));
         } else if let Some(&kind) = selection_kinds.get(index as usize) {
+            selection_model.set_row_data(index as usize, empty_card(kind));
             selection_context.select_obd2_debug_pid(kind);
         }
     });
@@ -56,7 +56,7 @@ pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHa
     // Apply the current PID snapshot before waiting for the next refresh.
     refreshed.mark_changed();
     slint::spawn_local(async move {
-        let mut state = UiState::default();
+        let mut present = Vec::with_capacity(debug_kinds.len());
         while refreshed.changed().await.is_ok() {
             let Some(ui) = weak.upgrade() else {
                 break; // the window was destroyed
@@ -64,18 +64,26 @@ pub fn bind_obd2_to_ui(app_context: AppContext, ui: &AppWindow) -> slint::JoinHa
             if ui.get_debug_menu_open() {
                 let latest = app_context.obd2_pid_debug.lock().await;
                 let index = ui.get_debug_index() as usize;
-                if ui.get_debug_menu_open()
-                    && let Some((pid, frames)) = latest.as_ref()
-                    && debug_kinds.get(index) == Some(&PidKind::from(pid))
-                {
-                    debug_model.set_row_data(index, debug_card(pid, frames));
+                if let Some(&kind) = debug_kinds.get(index) {
+                    debug_model.set_row_data(index, current_card(kind, latest.as_ref()));
                 }
-                continue;
             }
 
+            let mut state = UiState::default();
+            present.clear();
             for pid in app_context.obd2_pids.iter() {
+                present.push(PidKind::from(&*pid));
                 apply(&ui, &pid, &mut state);
             }
+            let available = ui.global::<crate::PidAvailable>();
+            let has = |kind| present.contains(&kind);
+            available.set_battery(has(PidKind::BmsPid));
+            available.set_coolant(has(PidKind::IceTemperaturePid));
+            available.set_fuel(has(PidKind::IceFuelRatePid));
+            available.set_speed(has(PidKind::VehicleSpeedPid));
+            available.set_ac(has(PidKind::AcPid));
+            available.set_transaxle(has(PidKind::TransaxlePid));
+            available.set_auxiliary(has(PidKind::Icu1Smk));
             // Values derived from several PIDs at once, like the old
             // dashboard: average fuel burn and the motor icons.
             ui.set_fuel_consumption(if state.vehicle_speed > 0.0 {
@@ -102,6 +110,75 @@ struct UiState {
     fuel_rate: f32,
     vehicle_speed: f32,
     hv_battery_current: f32,
+}
+
+fn empty_card(kind: PidKind) -> DebugCard {
+    DebugCard {
+        name: format!("{kind:?}").into(),
+        ..DebugCard::default()
+    }
+}
+
+fn current_card(kind: PidKind, latest: Option<&(Pid, Vec<Vec<u8>>)>) -> DebugCard {
+    match latest {
+        Some((pid, frames)) if PidKind::from(pid) == kind => debug_card(pid, frames),
+        _ => empty_card(kind),
+    }
+}
+
+#[tokio::test]
+async fn failed_pid_clears_fields_and_raw_frames_until_recovery() {
+    use types::{PidError, VehicleSpeedPid};
+    let (context, _handles) = AppContext::new();
+    let mut updates = context.obd2_pid_updates.subscribe();
+    let speed = Pid::VehicleSpeedPid(VehicleSpeedPid { vehicle_speed: 42 });
+    let kind = PidKind::VehicleSpeedPid;
+    context
+        .update_obd2_pid(Ok(speed.clone()), Some(vec![vec![0x2a]]))
+        .await;
+    assert_eq!(updates.try_recv().unwrap(), Ok(speed.clone()));
+    let card = current_card(kind, context.obd2_pid_debug.lock().await.as_ref());
+    assert_eq!(card.fields_a.row_count(), 1);
+    assert_eq!(card.raw_frames_a, "2A");
+
+    context
+        .update_obd2_pid(Err(PidError::VehicleSpeedPid), Some(vec![vec![0xff]]))
+        .await;
+    assert_eq!(updates.try_recv().unwrap(), Err(PidError::VehicleSpeedPid));
+    assert!(!context.obd2_pids.contains(&speed));
+    assert!(context.obd2_pid_debug.lock().await.is_none());
+    let card = current_card(kind, None);
+    assert_eq!(card.name, "VehicleSpeedPid");
+    assert_eq!(card.fields_a.row_count(), 0);
+    assert!(card.raw_frames_a.is_empty());
+
+    context
+        .update_obd2_pid(Ok(speed.clone()), Some(vec![vec![0x01]]))
+        .await;
+    assert!(context.obd2_pids.contains(&speed));
+    let card = current_card(kind, context.obd2_pid_debug.lock().await.as_ref());
+    assert_eq!(card.raw_frames_a, "01");
+}
+
+#[tokio::test]
+async fn normal_polling_only_clears_matching_debug_data() {
+    use types::PidError;
+    let (context, _handles) = AppContext::new();
+    let battery = Pid::BmsPid(Default::default());
+    let speed = Pid::VehicleSpeedPid(Default::default());
+    context.update_obd2_pid(Ok(battery.clone()), None).await;
+    assert!(context.obd2_pid_debug.lock().await.is_none());
+    context
+        .update_obd2_pid(Ok(speed.clone()), Some(vec![vec![42]]))
+        .await;
+    context.update_obd2_pid(Err(PidError::BmsPid), None).await;
+    assert!(!context.obd2_pids.contains(&battery));
+    assert!(context.obd2_pids.contains(&speed));
+    assert!(context.obd2_pid_debug.lock().await.is_some());
+    context
+        .update_obd2_pid(Err(PidError::VehicleSpeedPid), None)
+        .await;
+    assert!(context.obd2_pid_debug.lock().await.is_none());
 }
 
 /// One card for one PID. Field names and values come from the `DebugFields`

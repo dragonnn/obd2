@@ -1,3 +1,4 @@
+import { PidAvailable } from "../availability.slint";
 import { SpeedReadout } from "speed.slint";
 import { ClutchTemperature } from "clutch-temperature.slint";
 import { GearSelection } from "gear-selection.slint";
@@ -18,18 +19,21 @@ export component DrivingDashboard inherits Rectangle {
     Rectangle { x: parent.width - 1px; width: 1px; height: parent.height; background: #555e57; }
 
     SpeedReadout {
+        visible: PidAvailable.speed;
         x: 12px; y: 0px;
         width: parent.width - 24px; height: 60px;
         speed-kmh: root.speed-kmh;
     }
     Rectangle { x: 12px; y: 63px; width: parent.width - 24px; height: 1px; background: #444d46; }
     ClutchTemperature {
+        visible: PidAvailable.transaxle;
         x: 16px; y: 74px;
         width: 60px; height: 40px;
         temperature: root.clutch-temperature;
         temperature-deviation: root.clutch-temperature-deviation;
     }
     GearSelection {
+        visible: PidAvailable.transaxle;
         x: 74px; y: 65px;
         width: parent.width - 86px; height: 58px;
         gear: root.gear;
@@ -37,6 +41,7 @@ export component DrivingDashboard inherits Rectangle {
     }
     Rectangle { x: 12px; y: 124px; width: parent.width - 24px; height: 1px; background: #444d46; }
     FuelUsage {
+        visible: PidAvailable.speed && PidAvailable.fuel;
         x: 12px; y: 134px;
         width: parent.width - 24px; height: 46px;
         consumption: root.fuel-consumption;

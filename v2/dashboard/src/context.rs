@@ -2,7 +2,7 @@ use dashmap::DashSet;
 use std::sync::Arc;
 use tokio::sync::{Mutex, broadcast, mpsc, watch};
 
-use types::{Pid, PidKind, RxFrame};
+use types::{Pid, PidError, PidKind, RxFrame};
 
 use crate::can::obd2::{Obd2Event, Obd2PidSets};
 use crate::wifi::{WifiEvent, WifiSnapshot};
@@ -29,7 +29,7 @@ pub struct AppContext {
     pub gps_active: watch::Sender<bool>,
     pub modem_signal: watch::Sender<Option<u16>>,
     pub modem_battery: watch::Sender<Option<ModemBattery>>,
-    pub obd2_pid_updates: broadcast::Sender<Pid>,
+    pub obd2_pid_updates: broadcast::Sender<Result<Pid, PidError>>,
 
     pub obd2_pids_events: mpsc::UnboundedSender<Obd2Event>,
 
@@ -84,6 +84,31 @@ impl AppContext {
         // would keep the stale value; drop it first.
         self.obd2_pids.remove(&pid);
         self.obd2_pids.insert(pid);
+    }
+
+    pub async fn update_obd2_pid(
+        &self,
+        result: Result<Pid, PidError>,
+        frames: Option<Vec<Vec<u8>>>,
+    ) {
+        match &result {
+            Ok(pid) => {
+                self.replace_obd2_pid(pid.clone());
+                if let Some(frames) = frames {
+                    *self.obd2_pid_debug.lock().await = Some((pid.clone(), frames));
+                }
+            }
+            Err(error) => {
+                if let Some(kind) = error.kind() {
+                    self.obd2_pids.retain(|pid| PidKind::from(pid) != kind);
+                    self.obd2_pid_debug
+                        .lock()
+                        .await
+                        .take_if(|(pid, _)| PidKind::from(&*pid) == kind);
+                }
+            }
+        }
+        let _ = self.obd2_pid_updates.send(result);
     }
 
     pub fn notify_obd2_pids_refreshed(&self) {

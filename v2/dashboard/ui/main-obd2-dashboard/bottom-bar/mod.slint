@@ -1,3 +1,4 @@
+import { PidAvailable } from "../availability.slint";
 import { Wifi, WifiIcon } from "../../wifi.slint";
 import { AuxBattery } from "aux-battery.slint";
 import { GpsStatus } from "gps.slint";
@@ -26,9 +27,10 @@ export component BottomBar inherits Rectangle {
         height: 40px;
         spacing: root.indicator-spacing;
         alignment: start;
-        AuxBattery { width: 100px; voltage: root.auxiliary-voltage; }
-        HumidityStatus { width: 86px; humidity: root.humidity; }
+        AuxBattery { visible: PidAvailable.auxiliary; width: 100px; voltage: root.auxiliary-voltage; }
+        HumidityStatus { visible: PidAvailable.ac; width: 86px; humidity: root.humidity; }
         AcStatus {
+            visible: PidAvailable.ac;
             width: 104px;
             compressor-temperature: root.ac-compressor-temperature;
             compressor-running: root.ac-compressor-running;

@@ -17,11 +17,9 @@ use std::time::{Duration, Instant};
 use heapless::index_map::FnvIndexMap;
 use hsmc::statechart;
 use socketcan::id::ERR_MASK_ALL;
-use socketcan::nl::CanInterface;
 use socketcan::tokio::CanSocket;
 use socketcan::{EmbeddedFrame, SocketOptions};
 use strum::IntoEnumIterator;
-use tokio::sync::broadcast;
 use types::PidError;
 use types::pids::PidTrait;
 use types::{Pid, PidKind};
@@ -67,7 +65,7 @@ async fn serve(
     info!(interface = INTERFACE, "OBD2 socket open");
 
     let ctx = Obd2Context {
-        obd2: Obd2::new(socket, app_context.obd2_pid_updates.clone()),
+        obd2: Obd2::new(socket),
         app_context,
     };
     let mut machine = Obd2State::new(ctx);
@@ -88,25 +86,25 @@ async fn serve(
     Ok(())
 }
 
+const MAX_PID_ERRORS: u8 = 10;
+const PID_GAP: Duration = Duration::from_millis(25);
+
 pub struct Obd2 {
     socket: CanSocket,
-    pid_updates: broadcast::Sender<Pid>,
 
     obd2_message_buffer: heapless::Vec<u8, MESSAGE_BUFFER_SIZE>,
-    obd2_pid_errors: FnvIndexMap<TypeId, usize, 32>,
-    obd2_pid_errors_periods: FnvIndexMap<TypeId, Instant, 32>,
+    // Consecutive failures and time of the last failed request.
+    obd2_pid_errors: FnvIndexMap<TypeId, (u8, Instant), 32>,
     obd2_pid_periods: FnvIndexMap<TypeId, Instant, 32>,
     obd2_pid_periods_disable: bool,
 }
 
 impl Obd2 {
-    pub fn new(socket: CanSocket, pid_updates: broadcast::Sender<Pid>) -> Self {
+    pub fn new(socket: CanSocket) -> Self {
         Self {
             socket,
-            pid_updates,
             obd2_message_buffer: heapless::Vec::new(),
             obd2_pid_errors: FnvIndexMap::new(),
-            obd2_pid_errors_periods: FnvIndexMap::new(),
             obd2_pid_periods: FnvIndexMap::new(),
             obd2_pid_periods_disable: false,
         }
@@ -122,7 +120,6 @@ impl Obd2 {
 
     pub fn clear_pid_errors(&mut self) {
         self.obd2_pid_errors.clear();
-        self.obd2_pid_errors_periods.clear();
     }
 
     async fn request_type<P: PidTrait>(
@@ -142,63 +139,41 @@ impl Obd2 {
     async fn handle_type<P: PidTrait + 'static>(
         &mut self,
         raw_frames: Option<&mut Vec<Vec<u8>>>,
-    ) -> Option<Pid> {
-        if !self.obd2_pid_errors.is_empty()
-            && self.obd2_pid_errors.iter().all(|(_, errors)| *errors >= 10)
-        {
-            warn!("too many errors, clearing errors");
-            self.obd2_pid_errors.clear();
-        }
-
+    ) -> Option<Result<Pid, PidError>> {
         let type_id = TypeId::of::<P>();
-        if let Some(period) = P::period() {
-            if !self.obd2_pid_periods_disable {
-                if let Some(last_time) = self.obd2_pid_periods.get(&type_id).copied() {
-                    if last_time.elapsed() < period {
-                        return None;
-                    }
-                }
-                self.obd2_pid_periods.insert(type_id, Instant::now()).ok();
+        let errors = match self.obd2_pid_errors.get(&type_id) {
+            Some(&(count, _)) if count < MAX_PID_ERRORS => count,
+            Some(&(_, last_failure)) if last_failure.elapsed() < P::errors_timeout() => {
+                return None;
             }
+            _ => 0,
+        };
+
+        if !self.obd2_pid_periods_disable
+            && let Some(period) = P::period()
+        {
+            if let Some(last_time) = self.obd2_pid_periods.get(&type_id)
+                && last_time.elapsed() < period
+            {
+                return None;
+            }
+            self.obd2_pid_periods.insert(type_id, Instant::now()).ok();
         }
-        let mut errors = self.obd2_pid_errors.get(&type_id).copied().unwrap_or(0);
+
         let pid_type = std::any::type_name::<P>();
-        let mut outcome = None;
-        if errors < 10 {
-            match tokio::time::timeout(P::timeout(), self.request_type::<P>(raw_frames)).await {
-                Ok(Ok(pid_result)) => {
-                    let pid = pid_result.into_event();
-                    let _ = self.pid_updates.send(pid.clone());
-                    outcome = Some(pid);
-
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                    errors = 0;
-                }
-                Ok(Err(error)) => {
-                    error!(pid = pid_type, ?error, "error requesting PID");
-                    errors += 1;
-                }
-                Err(_elapsed) => {
-                    error!(pid = pid_type, "timeout requesting PID");
-                    errors += 1;
-                }
+        match tokio::time::timeout(P::timeout(), self.request_type::<P>(raw_frames)).await {
+            Ok(Ok(pid)) => {
+                self.obd2_pid_errors.swap_remove(&type_id);
+                return Some(Ok(pid.into_event()));
             }
-        } else {
-            let cooldown_elapsed = match self.obd2_pid_errors_periods.get(&type_id) {
-                Some(last_time) => last_time.elapsed() > P::errors_timeout(),
-                None => true,
-            };
-            if cooldown_elapsed {
-                error!(pid = pid_type, "clearing errors for PID after cooldown");
-                errors = 0;
-            }
-            self.obd2_pid_errors_periods
-                .insert(type_id, Instant::now())
-                .ok();
+            Ok(Err(error)) => error!(pid = pid_type, ?error, "error requesting PID"),
+            Err(_) => error!(pid = pid_type, "timeout requesting PID"),
         }
 
-        self.obd2_pid_errors.insert(type_id, errors).ok();
-        outcome
+        self.obd2_pid_errors
+            .insert(type_id, (errors + 1, Instant::now()))
+            .ok();
+        Some(Err(P::into_error()))
     }
 
     /// The kernel owns the CAN link on Linux, so there is no controller
@@ -256,10 +231,13 @@ pub struct Obd2Context {
 }
 
 impl Obd2Context {
-    /// Polls `P` and, on a fresh value, replaces it in the shared PID set.
     async fn poll<P: PidTrait + 'static>(&mut self) {
-        if let Some(pid) = self.obd2.handle_type::<P>(None).await {
-            self.app_context.replace_obd2_pid(pid);
+        if let Some(result) = self.obd2.handle_type::<P>(None).await {
+            let success = result.is_ok();
+            self.app_context.update_obd2_pid(result, None).await;
+            if success {
+                tokio::time::sleep(PID_GAP).await;
+            }
         }
     }
 }

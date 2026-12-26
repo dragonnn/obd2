@@ -42,11 +42,10 @@ impl TelemetryUpdatePidSender {
     pub async fn send(&self, pid: Pid) {
         self.store.lock().await.update(self.source, pid);
     }
-}
 
-#[allow(dead_code)]
-pub async fn record_error(error: PidError) {
-    STORE.lock().await.record_error(error);
+    pub async fn send_error(&self, error: PidError) {
+        self.store.lock().await.record_error(error);
+    }
 }
 
 #[derive(Debug, Clone)]

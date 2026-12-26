@@ -40,13 +40,9 @@ outgoing messages.
 ──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   High        Remote custom OBD2 requests     Legacy accepted RxFrame::Obd2Frame, executed the request and returned the response. No handler exists in the new combo.
 ──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  High        PID error telemetry             Legacy transmitted Obd2PidError on failures and timeouts. Manager has record_error() (manager/src/tasks/telemetry/mod.rs#L43), but nothing calls it.
-──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   Medium      Panic reporting                 Legacy persisted panic messages across resets and transmitted them over radio.
 ──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   Medium      Wakeup reporting                Legacy reported timer, ignition pin and normal wakeup reasons.
-──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  Medium      PID debug failure indication    Legacy displayed None for failed requests. New debug cards retain previous successful values.
 ──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   Low         OBD2 initialization LED         Legacy changed its blinking frequency after successful initialization.
 
@@ -90,9 +86,8 @@ The relevant mappings are in legacy main.rs (../obd2-dashboard/src/tasks/lcd/mai
 
 ## Potential regressions
 
-Three things particularly stand out.
+Two things particularly stand out.
 
-• Fake startup readings. app-window.slint (dashboard/ui/app-window.slint#L16) initializes speed to 74 km/h, gear to D3, coolant to 88°C and power to 11 kW. These can remain visible if their respective PIDs fail.
 • Debug mode interrupts normal polling. The new dashboard exclusively polls the selected PID while debugging. Legacy continued collecting the entire driving set.
 • Shorter charging detection window. Legacy entered CheckCharging immediately after driving, then waited another 60 seconds when closed. The new manager enters IgnitionOff directly and can stop polling after just 10 seconds
   (manager/src/tasks/car/state/ignition_off.rs#L69) when closed.
@@ -106,10 +101,11 @@ Three things particularly stand out.
 • Logs, PID debugging, screen brightness and restart controls
 • Adaptive 5/15/30/60-minute parked polling intervals
 • Charging detection and temperature telemetry
+• Failed PID requests clear the reading and debug card and queue an Obd2PidError report
 • Explicit modem disconnect after the final shutdown telemetry
 
 The old standalone AC page was essentially an unfinished snowflake icon. I wouldn't count that as a meaningful loss.
 
-My recommended order would be charging information on e-ink, invalid/stale reading handling, PID error telemetry, then panic and wakeup reporting.
+My recommended order would be charging information on e-ink, stale reading handling, then panic and wakeup reporting.
 
 This was a source-level audit. I haven't tested either implementation against the car, and no files were changed.

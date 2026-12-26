@@ -299,7 +299,7 @@ impl OnBoardChargerPid {
     EnumCount,
 )]
 #[strum_discriminants(name(PidKind))]
-#[strum_discriminants(derive(EnumIter))]
+#[strum_discriminants(derive(EnumIter, Hash))]
 pub enum Pid {
     BmsPid(BmsPid),
     IceTemperaturePid(IceTemperaturePid),
@@ -316,7 +316,7 @@ pub enum Pid {
     OnBoardChargerPid(OnBoardChargerPid),
 }
 
-#[derive(Debug, Format, Clone, PartialEq, Deserialize, Serialize, Hash, Eq, EnumCount)]
+#[derive(Debug, Format, Clone, PartialEq, Deserialize, Serialize, Hash, Eq, EnumCount, Schema)]
 pub enum PidError {
     BmsPid,
     IceTemperaturePid,
@@ -332,6 +332,27 @@ pub enum PidError {
     TransaxlePid,
     OnBoardChargerPid,
     FrameToShort,
+}
+
+impl PidError {
+    pub fn kind(&self) -> Option<PidKind> {
+        match self {
+            Self::BmsPid => Some(PidKind::BmsPid),
+            Self::IceTemperaturePid => Some(PidKind::IceTemperaturePid),
+            Self::IceFuelRatePid => Some(PidKind::IceFuelRatePid),
+            Self::VehicleSpeedPid => Some(PidKind::VehicleSpeedPid),
+            Self::AcPid => Some(PidKind::AcPid),
+            Self::HybridDcDcPid => Some(PidKind::HybridDcDcPid),
+            Self::IcuPid => Some(PidKind::IcuPid),
+            Self::Icu2Pid => Some(PidKind::Icu2Pid),
+            Self::Icu3Pid => Some(PidKind::Icu3Pid),
+            Self::Icu1Smk => Some(PidKind::Icu1Smk),
+            Self::IceEnginePid => Some(PidKind::IceEnginePid),
+            Self::TransaxlePid => Some(PidKind::TransaxlePid),
+            Self::OnBoardChargerPid => Some(PidKind::OnBoardChargerPid),
+            Self::FrameToShort => None,
+        }
+    }
 }
 
 impl core::hash::Hash for Pid {

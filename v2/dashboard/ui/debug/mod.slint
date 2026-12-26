@@ -57,6 +57,14 @@ component DebugCardView inherits Rectangle {
     background: transparent;
     clip: true;
 
+    if root.card.fields-a.length == 0: Text {
+        text: "None";
+        color: #9fb0a8;
+        font-size: 20px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
     VerticalLayout {
         padding-left: 13px;
         padding-right: 13px;

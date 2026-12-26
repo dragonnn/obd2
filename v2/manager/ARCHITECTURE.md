@@ -148,12 +148,9 @@ recovers.
 
 ![Telemetry, display and bidirectional modem data flow](docs/diagrams/telemetry-flow.svg)
 
-Each stored PID carries at least:
-
-- Value.
-- Source: Dashboard or local CAN.
-- Observation time.
-- Validity.
+Each stored PID carries its value, source (Dashboard or local CAN) and observation
+time. A failed request or timeout removes that PID and queues an `Obd2PidError`
+report. Skipping a poll leaves the reading unchanged.
 
 When ownership changes from Dashboard to local CAN, old values remain identifiable
 as stale. The display and modem consume the same normalized snapshot.
@@ -277,6 +274,8 @@ both endpoints before relying on this lifecycle:
 | `dashboard/shutdown-req` topic | nRF to Dashboard | Accept once per ID and call `dashboard/shutdown-ack` with it |
 | `dashboard/shutdown-ack` endpoint | Dashboard to nRF | Confirm acceptance, then remain responsive until it is safe to cut power |
 | `dashboard/obd2-pid` topic | Dashboard to nRF | Send decoded OBD2 PID updates |
+| `dashboard/obd2-pid-error` topic | Dashboard to nRF | Identify the PID whose request failed or timed out |
+| `dashboard/obd2-pids-refreshed` topic | Dashboard to nRF | Announce a completed poll cycle after sending its readings and failures |
 
 The existing `dashboard/echo` endpoint still tests requests from Dashboard to the nRF.
 It does not answer nRF-initiated probes. Echo health currently establishes
