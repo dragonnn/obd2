@@ -1,0 +1,74 @@
+Subject: [PATCH] hwrng: rockchip: initialize hardware before registering it
+
+On RK3506, rkrng_init clears the request and acknowledges pending
+status. Calling it after hwrng registration can disrupt the first
+worker read. A timeout then puts the hwrng worker to sleep for 10 s.
+
+Run SoC setup with clocks enabled before publishing the device. Propagate
+probe errors, unwind runtime PM after unregister, and log DRNG timeouts
+so a hardware fault is visible in the boot log.
+
+--- kernel-6.1/drivers/char/hw_random/rockchip-rng.c
++++ kernel-6.1/drivers/char/hw_random/rockchip-rng.c
+@@ -391,8 +391,10 @@
+ 				 ROCKCHIP_POLL_PERIOD_US,
+ 				 ROCKCHIP_POLL_TIMEOUT_US);
+ 
+-	if (ret)
++	if (ret) {
++		dev_warn_ratelimited(rk_rng->dev, "DRNG request timed out\n");
+ 		goto exit;
++	}
+ 
+ 	rk_rng_writel(rk_rng, reg_ctrl, RKRNG_STATE);
+ 
+@@ -506,28 +508,30 @@
+ 
+ 	platform_set_drvdata(pdev, rk_rng);
+ 
++	/*
++	 * Registration starts the hwrng worker and can read immediately.
++	 * Finish SoC setup first: rkrng_init() clears pending requests and
++	 * acknowledges status, which would race an in-flight read.
++	 */
++	if (rk_rng->soc_data->rk_rng_init) {
++		ret = rk_rng_init(&rk_rng->rng);
++		if (ret)
++			return ret;
++
++		ret = rk_rng->soc_data->rk_rng_init(&rk_rng->rng);
++		rk_rng_cleanup(&rk_rng->rng);
++		if (ret)
++			return ret;
++	}
++
+ 	pm_runtime_set_autosuspend_delay(&pdev->dev,
+ 					 ROCKCHIP_AUTOSUSPEND_DELAY);
+ 	pm_runtime_use_autosuspend(&pdev->dev);
+-	pm_runtime_enable(&pdev->dev);
+-
+-	ret = devm_hwrng_register(&pdev->dev, &rk_rng->rng);
+-	if (ret) {
+-		pm_runtime_dont_use_autosuspend(&pdev->dev);
+-		pm_runtime_disable(&pdev->dev);
+-	}
+-
+-	/* for some platform need hardware operation when probe */
+-	if (rk_rng->soc_data->rk_rng_init) {
+-		pm_runtime_get_sync(rk_rng->dev);
+-
+-		ret = rk_rng->soc_data->rk_rng_init(&rk_rng->rng);
+-
+-		pm_runtime_mark_last_busy(rk_rng->dev);
+-		pm_runtime_put_sync_autosuspend(rk_rng->dev);
+-	}
+-
+-	return ret;
++	ret = devm_pm_runtime_enable(&pdev->dev);
++	if (ret)
++		return ret;
++
++	return devm_hwrng_register(&pdev->dev, &rk_rng->rng);
+ }
+ 
+ #ifdef CONFIG_PM

@@ -25,13 +25,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let logs = logging::LogBuffer::new();
     tracing::subscriber::set_global_default(logging::subscriber(logs.clone()))?;
 
+    // Set the backend environment before starting the runtime's threads.
+    board::configure_backend();
     let (app_context, handles) = context::AppContext::new();
 
     // Keep the runtime alive for the whole UI session; dropping it aborts RPC.
     let runtime = runtime::start(app_context.clone(), handles)?;
 
-    board::configure_backend();
-    board::touch_install();
+    board::install_platform()?;
     let ui = AppWindow::new()?;
     ui.set_brightness(board::read_brightness());
 

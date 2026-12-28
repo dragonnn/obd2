@@ -5,12 +5,36 @@ use std::process::Command;
 mod touch;
 
 #[cfg(feature = "board-kms")]
-pub fn touch_install() {
-    touch::install().unwrap();
+pub fn install_platform() -> Result<(), Box<dyn std::error::Error>> {
+    use slint::fontique_012::{fontique, set_shared_collection};
+
+    // Supply fonts before touch::install selects the backend. This skips
+    // Fontconfig's XML scan while keeping Slint's IBM Plex Mono imports.
+    const INTER: &str = "/usr/share/fonts/slint/Inter-VariableFont.ttf";
+    let data = fs::read(INTER).map_err(|err| format!("Cannot read {INTER}: {err}"))?;
+    let mut fonts = fontique::Collection::new(fontique::CollectionOptions {
+        system_fonts: false,
+        ..Default::default()
+    });
+    fonts.register_fonts(data.into(), None);
+    let inter = fonts
+        .family_id("Inter")
+        .ok_or_else(|| format!("Missing Inter font family in {INTER}"))?;
+    for family in [
+        fontique::GenericFamily::SansSerif,
+        fontique::GenericFamily::SystemUi,
+        fontique::GenericFamily::UiSansSerif,
+    ] {
+        fonts.set_generic_families(family, std::iter::once(inter));
+    }
+    set_shared_collection(fonts)?;
+    touch::install()
 }
 
 #[cfg(not(feature = "board-kms"))]
-pub fn touch_install() {}
+pub fn install_platform() -> Result<(), Box<dyn std::error::Error>> {
+    Ok(())
+}
 
 #[cfg(feature = "board-kms")]
 pub fn configure_backend() {

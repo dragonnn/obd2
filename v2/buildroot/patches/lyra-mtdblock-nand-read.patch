@@ -1,0 +1,93 @@
+Subject: [PATCH] mtd: mtdblock: batch reads within a segment on large-page NAND
+
+On the RK3506 SPI NAND path, each 512-byte mtd_read() causes a full
+NAND page load and transfer. Reading 4 KiB from a device with 2 KiB
+pages therefore loads each page four times.
+
+Use a segment read for every mtdblock device whose NAND page
+is larger than a sector. blk_rq_cur_bytes() is bounded by the current
+mapped page. Keep the 512-byte block ABI, do_cached_read() handling
+of dirty eraseblocks and ECC, and all existing write paths.
+
+--- kernel-6.1/include/linux/mtd/blktrans.h
++++ kernel-6.1/include/linux/mtd/blktrans.h
+@@ -35,6 +35,10 @@
+ 	spinlock_t queue_lock;
+ 	void *priv;
+ 	fmode_t file_mode;
++
++	/* Optional read of the current single-page segment, length in bytes. */
++	int (*read_segment)(struct mtd_blktrans_dev *dev, unsigned long block,
++			    unsigned int len, char *buf);
+ };
+ 
+ struct mtd_blktrans_ops {
+--- kernel-6.1/drivers/mtd/mtd_blkdevs.c
++++ kernel-6.1/drivers/mtd/mtd_blkdevs.c
+@@ -50,6 +50,7 @@
+ 	struct bio_vec bvec;
+ 	unsigned long block, nsect;
+ 	char *buf;
++	int ret = 0;
+ 
+ 	block = blk_rq_pos(req) << 9 >> tr->blkshift;
+ 	nsect = blk_rq_cur_bytes(req) >> tr->blkshift;
+@@ -65,13 +66,18 @@
+ 		return BLK_STS_OK;
+ 	case REQ_OP_READ:
+ 		buf = kmap(bio_page(req->bio)) + bio_offset(req->bio);
+-		for (; nsect > 0; nsect--, block++, buf += tr->blksize) {
+-			if (tr->readsect(dev, block, buf)) {
+-				kunmap(bio_page(req->bio));
+-				return BLK_STS_IOERR;
++		if (dev->read_segment) {
++			ret = dev->read_segment(dev, block, blk_rq_cur_bytes(req), buf);
++		} else {
++			for (; nsect > 0; nsect--, block++, buf += tr->blksize) {
++				ret = tr->readsect(dev, block, buf);
++				if (ret)
++					break;
+ 			}
+ 		}
+ 		kunmap(bio_page(req->bio));
++		if (ret)
++			return BLK_STS_IOERR;
+ 
+ 		rq_for_each_segment(bvec, req, iter)
+ 			flush_dcache_page(bvec.bv_page);
+--- kernel-6.1/drivers/mtd/mtdblock.c
++++ kernel-6.1/drivers/mtd/mtdblock.c
+@@ -227,11 +227,18 @@
+ 	return 0;
+ }
+ 
++static int mtdblock_read_segment(struct mtd_blktrans_dev *dev,
++				 unsigned long block, unsigned int len, char *buf)
++{
++	struct mtdblk_dev *mtdblk = container_of(dev, struct mtdblk_dev, mbd);
++
++	return do_cached_read(mtdblk, block << 9, len, buf);
++}
++
+ static int mtdblock_readsect(struct mtd_blktrans_dev *dev,
+-			      unsigned long block, char *buf)
+-{
+-	struct mtdblk_dev *mtdblk = container_of(dev, struct mtdblk_dev, mbd);
+-	return do_cached_read(mtdblk, block<<9, 512, buf);
++			     unsigned long block, char *buf)
++{
++	return mtdblock_read_segment(dev, block, 512, buf);
+ }
+ 
+ static int mtdblock_writesect(struct mtd_blktrans_dev *dev,
+@@ -323,6 +330,10 @@
+ 
+ 	dev->mbd.mtd = mtd;
+ 	dev->mbd.devnum = mtd->index;
++
++	/* Avoid loading the same NAND page for each 512-byte sector. */
++	if (mtd_type_is_nand(mtd) && mtd->writesize > 512)
++		dev->mbd.read_segment = mtdblock_read_segment;
+ 
+ 	dev->mbd.size = mtd->size >> 9;
+ 	dev->mbd.tr = tr;

@@ -17,6 +17,7 @@ board-kms = [
     "slint/backend-linuxkms-libinput",
     "slint/renderer-software",
     "slint/compat-1-2",
+    "slint/unstable-fontique-012",
     "slint/unstable-libinput-09",
 ]
 
