@@ -12,17 +12,22 @@ component MenuAction inherits Rectangle {
     in property <Icon> icon;
     in property <string> label;
     callback selected();
-    private property <bool> highlight;
+    private property <bool> pending;
+    private property <bool> active: touch.pressed || root.pending;
+    private property <color> foreground: root.active ? SettingsColors.gold : #f2f4f3;
+    animate foreground { duration: root.active ? 0ms : 180ms; }
 
     background: transparent;
 
     Rectangle {
         y: 20px;
-        width: parent.width;
+        width: parent.width - 12px;
         height: parent.height - 40px;
-        background: touch.pressed || root.highlight ? #263139 : transparent;
+        background: root.active ? SettingsColors.selected : transparent;
         border-radius: 20px;
-        animate background { duration: 90ms; easing: ease-in-out; }
+        border-width: 2px;
+        border-color: root.active ? SettingsColors.gold : transparent;
+        animate background, border-color { duration: root.active ? 0ms : 180ms; }
     }
 
     IconDisplay {
@@ -30,7 +35,7 @@ component MenuAction inherits Rectangle {
         y: 55px;
         size: 110px;
         icon: root.icon;
-        stroke: touch.pressed || root.highlight ? SettingsColors.gold : #f2f4f3;
+        stroke: root.foreground;
         stroke-width: 4;
         absolute-stroke-width: true;
     }
@@ -40,24 +45,25 @@ component MenuAction inherits Rectangle {
         width: parent.width;
         height: 36px;
         text: root.label;
-        color: #f2f4f3;
+        color: root.foreground;
         font-size: 22px;
         font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
 
+    // Give even a quick tap a visible highlight before the 200 ms slide.
     Timer {
-        interval: 360ms;
-        running: root.highlight;
+        interval: 60ms;
+        running: root.pending;
         triggered => {
-            root.highlight = false;
+            root.pending = false;
             root.selected();
         }
     }
 
     touch := TouchArea {
-        clicked => { root.highlight = true; }
+        clicked => { root.pending = true; }
     }
 }
 
