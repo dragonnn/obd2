@@ -9,7 +9,24 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tokio::sync::watch;
+use crate::{SdState, context::AppContext};
+use tokio::sync::{mpsc, watch};
+
+mod storage;
+
+pub enum SdEvent {
+    Refresh,
+    Format(u64),
+}
+
+#[derive(Default)]
+pub struct SdSnapshot {
+    pub state: SdState,
+    pub details: storage::Details,
+    pub busy: bool,
+    pub formatting: bool,
+    pub message: String,
+}
 
 const DEVICE: &str = "/dev/mmcblk0p1";
 const CARD: &str = "/mnt/sdcard";
@@ -54,17 +71,29 @@ pub struct SdCard {
     result: watch::Receiver<Option<MountResult>>,
 }
 
-pub struct MountWorker {
+pub struct SdHandles {
+    events: mpsc::UnboundedReceiver<SdEvent>,
     result: watch::Sender<Option<MountResult>>,
 }
 
 impl SdCard {
-    pub fn new() -> (Self, MountWorker) {
+    pub fn new() -> (Self, mpsc::UnboundedSender<SdEvent>, SdHandles) {
         let (tx, result) = watch::channel(None);
-        (Self { result }, MountWorker { result: tx })
+        let (send, events) = mpsc::unbounded_channel();
+        (Self { result }, send, SdHandles { events, result: tx })
     }
 
-    /// Wait for this boot's mount attempt. Late callers get the same result
+    /// Subscribe before loading profiles so formatting cannot leave old
+    /// credentials in memory or write them back onto the new filesystem.
+    pub fn mount_changed(
+        &self,
+    ) -> impl Future<Output = Result<(), watch::error::RecvError>> + use<> {
+        let mut rx = self.result.clone();
+        rx.mark_unchanged();
+        async move { rx.changed().await }
+    }
+
+    /// Wait for the current mount attempt. Late callers get the same result
     /// immediately, even after the worker has finished setting up logs.
     pub async fn wait_for_mount(&self) -> MountResult {
         let mut rx = self.result.clone();
@@ -77,24 +106,92 @@ impl SdCard {
     }
 }
 
-impl MountWorker {
-    pub fn run(self) {
-        let started = Instant::now();
-        let result = mount_card();
-        // Wi-Fi can read profiles before fish and log setup finish.
-        self.result.send_replace(Some(result.clone()));
-        let elapsed_ms = started.elapsed().as_millis();
-        match result {
-            Ok(_) => info!(elapsed_ms, "SD card mounted"),
-            Err(MountError::Missing) => return info!(elapsed_ms, "SD card unavailable"),
-            Err(error) => return warn!(%error, elapsed_ms, "SD card mount failed"),
+/// The runtime owns the event loop. Only the synchronous filesystem calls
+/// and subprocesses run on Tokio's blocking pool.
+pub async fn start(ctx: AppContext, mut handles: SdHandles) {
+    let started = Instant::now();
+    let result = tokio::task::spawn_blocking(mount_card)
+        .await
+        .unwrap_or(Err(MountError::WorkerStopped));
+    let state = match &result {
+        Ok(_) => SdState::Mounted,
+        Err(MountError::Missing) => SdState::Missing,
+        Err(error) => {
+            warn!(%error, "SD card mount failed");
+            SdState::Failed
         }
-        if let Err(error) = prepare_fish() {
-            warn!(%error, "Cannot prepare fish configuration on SD card");
+    };
+    handles.result.send_replace(Some(result));
+    ctx.sd_updates.send_modify(|info| info.state = state);
+    info!(
+        ?state,
+        elapsed_ms = started.elapsed().as_millis(),
+        "SD card"
+    );
+    if state == SdState::Mounted {
+        let _ = tokio::task::spawn_blocking(|| {
+            if let Err(error) = prepare_fish() {
+                warn!(%error, "Cannot prepare fish configuration on SD card");
+            }
+            if let Err(error) = persist_logs() {
+                warn!(%error, "Cannot persist boot logs on SD card");
+            }
+        })
+        .await;
+    }
+
+    while let Some(event) = handles.events.recv().await {
+        let formatting = matches!(event, SdEvent::Format(_));
+        ctx.sd_updates.send_modify(|info| {
+            info.busy = true;
+            info.formatting = formatting;
+            info.message.clear();
+            if formatting {
+                info.state = SdState::Mounting;
+            }
+        });
+        let mut message = String::new();
+        if let SdEvent::Format(disk) = event {
+            handles.result.send_replace(None);
+            let result = tokio::task::spawn_blocking(move || storage::format(disk))
+                .await
+                .map_err(io::Error::other)
+                .and_then(|r| r);
+            message = match result {
+                Ok(()) => "SD card formatted".into(),
+                Err(error) => {
+                    warn!(%error, "SD format failed");
+                    error.to_string()
+                }
+            };
         }
-        if let Err(error) = persist_logs() {
-            warn!(%error, "Cannot persist boot logs on SD card");
+        let details = tokio::task::spawn_blocking(storage::inspect)
+            .await
+            .unwrap_or_else(|_| {
+                message = "Could not read storage information".into();
+                Default::default()
+            });
+        let state = if details.mounted {
+            SdState::Mounted
+        } else if details.present {
+            SdState::Failed
+        } else {
+            SdState::Missing
+        };
+        if formatting {
+            let mount = match state {
+                SdState::Mounted => Ok(Path::new(CARD)),
+                SdState::Missing => Err(MountError::Missing),
+                _ => Err(io::Error::other("SD card not mounted").into()),
+            };
+            handles.result.send_replace(Some(mount));
         }
+        ctx.sd_updates.send_replace(SdSnapshot {
+            state,
+            details,
+            message,
+            ..Default::default()
+        });
     }
 }
 
@@ -191,7 +288,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_and_late_callers_share_the_mount() {
-        let (sd, worker) = SdCard::new();
+        let (sd, _, worker) = SdCard::new();
         let ui = sd.clone();
         let waits = async { tokio::join!(sd.wait_for_mount(), ui.wait_for_mount()) };
         tokio::pin!(waits);
@@ -210,21 +307,21 @@ mod tests {
 
     #[tokio::test]
     async fn reports_absence_failure_and_worker_shutdown() {
-        let (sd, worker) = SdCard::new();
+        let (sd, _, worker) = SdCard::new();
         worker.result.send_replace(Some(Err(MountError::Missing)));
         assert!(matches!(
             sd.wait_for_mount().await,
             Err(MountError::Missing)
         ));
 
-        let (sd, worker) = SdCard::new();
+        let (sd, _, worker) = SdCard::new();
         let cause = io::Error::from(io::ErrorKind::PermissionDenied);
         worker.result.send_replace(Some(Err(cause.into())));
         drop(worker);
         assert!(matches!(sd.wait_for_mount().await,
             Err(MountError::Failed(e)) if e.kind() == io::ErrorKind::PermissionDenied));
 
-        let (sd, worker) = SdCard::new();
+        let (sd, _, worker) = SdCard::new();
         drop(worker);
         assert!(matches!(
             sd.wait_for_mount().await,

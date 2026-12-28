@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Check the packed Rockchip update before replacing the Lyra partition table."""
+import argparse
 import hashlib
 from pathlib import Path
 import struct
 import subprocess
 import sys
-import zlib
+import time
 
 sys.dont_write_bytecode = True
-from mkimage import RECORD
+from mkimage import HEADER, RECORD, factory_record
 
 
 def require(ok, message):
@@ -16,8 +17,7 @@ def require(ok, message):
         raise SystemExit(f"Refusing to flash: {message}. Run ./lyra-build firmware.")
 
 
-def check(project):
-    fw = project / "sdk/output/firmware"
+def check(project, fw, timestamp=0):
     unpack = project / "sdk/buildroot/output/rockchip_rk3506_luckfox/host/bin/unsquashfs"
     image = (fw / "update.img").read_bytes()
     # RKFW contains a loader followed by an RKAF archive. The packer can
@@ -42,9 +42,10 @@ def check(project):
                                  ("app_a", 0x40000, app), ("app_b", 0x50000, app)]:
         require(entries.get(name) == (sector, source.read_bytes()), f"wrong or stale {name}")
     blob = app.read_bytes()
-    magic, gen, length, digest, crc = struct.unpack_from("<8sQI32sI", blob, RECORD)
-    require(magic == b"LYRAAPP1" and gen == 1 and 0 < length <= RECORD and length % 4096 == 0
-            and crc == zlib.crc32(blob[RECORD:RECORD+52])
+    _, _, _, length, digest = HEADER.unpack_from(blob, RECORD)
+    record = factory_record(length, digest, timestamp)
+    require(blob[RECORD:RECORD+len(record)] == record
+            and 0 < length <= RECORD and length % 4096 == 0
             and hashlib.sha256(blob[:length]).digest() == digest, "invalid factory slot")
 
     def extract(fs, path):
@@ -54,14 +55,52 @@ def check(project):
     require(extract(root, script) == (project / "device/rootfs" / script).read_bytes(),
             "old dashboard launcher")
     paths = subprocess.check_output(
-        [unpack, "-ls", root, "etc/init.d", "mnt/sdcard"], text=True
+        [unpack, "-ls", root, "etc/init.d", "mnt/sdcard", "usr/sbin/mkfs.ext4"], text=True
     ).splitlines()
     require("squashfs-root/mnt/sdcard" in paths, "missing SD mountpoint")
     require("squashfs-root/etc/init.d/S00sdcard" not in paths, "stale SD boot service")
+    require("squashfs-root/usr/sbin/mkfs.ext4" in paths, "missing SD formatter")
+    require(b"LOG_FILE=/run/usbdevice.log" in extract(root, "usr/bin/usbdevice"),
+            "USB logging would prevent SD unmount")
     require(extract(root, "usr/sbin/obd2-slot").startswith(b"\x7fELF"), "missing slot helper")
     require(extract(app, "obd2").startswith(b"\x7fELF"), "missing dashboard")
     print("Verified packed firmware, launcher and both dashboard slots.")
+    return entries
+
+
+def stage_flash(project, target):
+    """Stamp the actual deployment, even when reusing an older firmware build."""
+    fw = project / "sdk/output/firmware"
+    original = check(project, fw)
+    tools = project / "sdk/tools/linux/Linux_Pack_Firmware/rockdev"
+    for name in ("MiniLoaderAll.bin", "parameter.txt", "uboot.img", "boot.img", "rootfs.img"):
+        (target / name).symlink_to(fw / name)
+    (target / "package-file").symlink_to(project / "sdk/output/update/package-file")
+    blob = bytearray((fw / "app.img").read_bytes())
+    _, _, _, length, digest = HEADER.unpack_from(blob, RECORD)
+    timestamp = int(time.time())
+    record = factory_record(length, digest, timestamp)
+    blob[RECORD:RECORD+len(record)] = record
+    (target / "app.img").write_bytes(blob)
+    # Match the SDK's mk-updateimg.sh, including the loader-specific chip tag.
+    tag = (target / "MiniLoaderAll.bin").read_bytes()[21:25][::-1].decode("ascii")
+    subprocess.run([tools / "afptool", "-pack", "./", "update.raw.img"], cwd=target, check=True)
+    subprocess.run([tools / "rkImageMaker", "-RK" + tag, "MiniLoaderAll.bin",
+                    "update.raw.img", "update.img", "-os_type:androidos"], cwd=target, check=True)
+    staged = check(project, target, timestamp)
+    require(original.keys() == staged.keys() and all(
+        original[k] == staged[k] for k in original if k not in ("app_a", "app_b")
+    ), "non-app firmware contents changed during staging")
+    print(f"Host flash timestamp: {timestamp}")
 
 
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("project", type=Path)
+    parser.add_argument("--stage", type=Path)
+    args = parser.parse_args()
+    project = args.project.resolve()
+    if args.stage:
+        stage_flash(project, args.stage.resolve())
+    else:
+        check(project, project / "sdk/output/firmware")

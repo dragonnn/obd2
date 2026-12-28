@@ -3034,6 +3034,7 @@ dependencies = [
 name = "obd2"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dashmap",
  "heapless 0.9.4",
  "hsmc",
@@ -3041,6 +3042,7 @@ dependencies = [
  "lucide-slint",
  "postcard-rpc",
  "protocol",
+ "rustix 1.1.5",
  "serde",
  "serde_json",
  "signal-hook",

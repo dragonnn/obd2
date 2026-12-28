@@ -6,11 +6,7 @@ import { GpsStatus } from "gps.slint";
 import { LteStatus, ModemBattery } from "lte.slint";
 import { AcStatus, HumidityStatus } from "ac.slint";
 
-export enum SdState { mounting, mounted, missing, failed }
-
-export global Storage {
-    in property <SdState> state: SdState.mounting;
-}
+import { Storage, SdState } from "../../storage.slint";
 
 export component BottomBar inherits Rectangle {
     in property <float> auxiliary-voltage: 14.2;

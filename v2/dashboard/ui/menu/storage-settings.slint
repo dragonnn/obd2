@@ -1,0 +1,206 @@
+import { IconDisplay, IconSet, LabIconSet } from "../icons.slint";
+import { Storage, SdState } from "../storage.slint";
+import { SettingsColors } from "settings-colors.slint";
+import { WifiButton } from "wifi-controls.slint";
+
+component Caption inherits Text {
+    color: #aeb8bd;
+    font-size: 17px;
+    vertical-alignment: center;
+}
+
+component Value inherits Text {
+    color: #f2f4f3;
+    font-size: 22px;
+    font-weight: 600;
+    vertical-alignment: center;
+}
+
+export component StorageSettings inherits Rectangle {
+    callback back();
+    private property <bool> confirming;
+    private property <bool> mounted: Storage.state == SdState.mounted;
+    private property <bool> has-usage: root.mounted && Storage.total != "";
+    changed visible => {
+        root.confirming = false;
+        if root.visible { Storage.refresh(); }
+    }
+
+    sidebar := Rectangle {
+        x: 0px;
+        width: root.width / 3;
+        Rectangle {
+            y: 0px;
+            height: 58px;
+            background: back-touch.pressed ? #263139 : transparent;
+            IconDisplay { x: 14px; size: 30px; icon: IconSet.ChevronLeft; }
+            Value { x: 56px; text: "Storage"; }
+            back-touch := TouchArea {
+                enabled: !Storage.formatting;
+                clicked => {
+                    if root.confirming { root.confirming = false; }
+                    else { root.back(); }
+                }
+            }
+        }
+        Rectangle {
+            y: 58px;
+            height: 1px;
+            background: #424950;
+        }
+        IconDisplay {
+            x: 16px; y: 81px;
+            icon: IconSet.Cpu;
+            size: 28px;
+            stroke: #aeb8bd;
+        }
+        Caption { x: 56px; y: 72px; height: 25px; text: "Active app slot"; }
+        Value {
+            x: 56px; y: 97px; height: 34px;
+            text: Storage.slot == "" ? "Unavailable" : "Slot " + Storage.slot;
+            color: Storage.slot == "" ? #aeb8bd : SettingsColors.gold;
+            font-size: 26px;
+        }
+        IconDisplay {
+            x: 16px; y: 163px;
+            icon: IconSet.Clock;
+            size: 27px;
+            stroke: #aeb8bd;
+        }
+        Caption { x: 56px; y: 154px; height: 26px; text: "Flashed"; }
+        Value {
+            x: 56px; y: 180px; height: 34px;
+            text: Storage.flashed == "" ? "Not recorded" : Storage.flashed;
+            font-size: 19px;
+        }
+        Rectangle {
+            x: parent.width - self.width;
+            width: 1px;
+            background: #424950;
+        }
+    }
+
+    Rectangle {
+        x: sidebar.width + 32px;
+        width: parent.width - self.x - 32px;
+        IconDisplay {
+            x: 0px; y: 20px; size: 32px;
+            icon: LabIconSet.CardSd;
+            stroke: root.confirming ? #ffaaa0 : #f2f4f3;
+        }
+        Value {
+            x: 44px; y: 13px; height: 46px; font-size: 28px;
+            text: root.confirming ? "Format SD card?" : "SD card";
+        }
+        if !root.confirming: Rectangle {
+            x: parent.width - 54px; y: 9px;
+            width: 54px; height: 54px;
+            background: refresh.pressed ? #263139 : transparent;
+            IconDisplay {
+                size: 25px;
+                icon: IconSet.RefreshCw;
+                stroke: Storage.busy ? SettingsColors.gold : #aeb8bd;
+            }
+            refresh := TouchArea {
+                enabled: !Storage.busy;
+                clicked => { Storage.refresh(); }
+            }
+        }
+        if !root.confirming: Value {
+            y: 13px; height: 46px;
+            x: parent.width - self.width - 62px;
+            text: Storage.formatting ? "Formatting…" : root.mounted ? "Mounted"
+                : Storage.state == SdState.mounting ? "Mounting…"
+                : Storage.state == SdState.failed ? "Mount failed" : "Not mounted";
+            font-size: 20px;
+            color: Storage.formatting || root.mounted ? SettingsColors.gold
+                : Storage.state == SdState.failed ? #ffaaa0 : #aeb8bd;
+        }
+        if !root.confirming && root.has-usage: Rectangle {
+            y: 74px; height: 64px;
+            Value { x: 0px; y: 0px; height: 30px; text: Storage.used + " used"; }
+            Value {
+                x: parent.width - self.width; y: 0px; height: 30px;
+                text: Storage.free + " free";
+            }
+            Rectangle {
+                y: 42px; height: 14px;
+                border-radius: 7px;
+                background: #35414a;
+                if Storage.fraction > 0: Rectangle {
+                    x: 0px; width: max(2px, parent.width * Storage.fraction);
+                    border-radius: min(7px, self.width / 2);
+                    background: SettingsColors.gold;
+                }
+            }
+        }
+        if !root.confirming && !root.has-usage: Caption {
+            y: 70px; height: 70px;
+            font-size: 21px;
+            text: Storage.formatting ? "Keep the card inserted and the power on."
+                : Storage.state == SdState.missing ? "No SD card detected"
+                : Storage.state == SdState.mounting ? "Checking SD card…"
+                : "Space information unavailable";
+        }
+        if !root.confirming: Caption {
+            x: 0px; y: 139px; width: parent.width; height: 36px;
+            text: Storage.message != "" ? Storage.message
+                : root.has-usage ? Storage.total + " total  ·  ext4" : "";
+            overflow: elide;
+        }
+        if root.confirming: Text {
+            x: 0px; y: 62px; width: parent.width; height: 106px;
+            color: #ffaaa0;
+            font-size: 21px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            text: "All files, logs and saved Wi-Fi networks will be erased. Wi-Fi will disconnect. This cannot be undone.";
+        }
+        HorizontalLayout {
+            y: parent.height - 82px; height: 62px;
+            spacing: 16px;
+            if root.confirming: WifiButton {
+                label: "Cancel";
+                clicked => { root.confirming = false; }
+            }
+            if !root.confirming: WifiButton {
+                enabled: Storage.can-format && !Storage.busy;
+                label: Storage.formatting ? "Formatting…" : "Format SD card";
+                foreground: !self.enabled ? #aeb8bd : #ffaaa0;
+                clicked => { root.confirming = true; }
+            }
+            if root.confirming: Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                border-radius: 7px;
+                background: #482425;
+                property <int> ticks;
+                Rectangle {
+                    x: 0px; width: parent.width * parent.ticks / 30;
+                    border-radius: 7px;
+                    background: #a53131;
+                }
+                Value {
+                    text: "Hold to erase";
+                    horizontal-alignment: center;
+                }
+                hold := TouchArea {
+                    enabled: Storage.can-format && !Storage.busy;
+                    changed pressed => { parent.ticks = 0; }
+                }
+                Timer {
+                    running: root.visible && hold.pressed && hold.has-hover;
+                    interval: 50ms;
+                    triggered => {
+                        parent.ticks += 1;
+                        if parent.ticks >= 30 {
+                            root.confirming = false;
+                            Storage.format-card();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

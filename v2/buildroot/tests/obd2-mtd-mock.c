@@ -66,6 +66,10 @@ int __wrap_fstat(int fd, struct stat *st)
 }
 int __wrap_stat(const char *p, struct stat *st)
 {
+    if (!strcmp(p, "/run/obd2") && getenv("RUNNING")) {
+        st->st_dev = makedev(31, atoi(getenv("RUNNING")));
+        return 0;
+    }
     if (strncmp(p, "/dev/mtdblock", 13))
         return -1;
     st->st_mode = S_IFBLK;

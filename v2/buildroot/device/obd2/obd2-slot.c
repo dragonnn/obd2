@@ -27,23 +27,23 @@ enum { PAGE = 2048, ERASE = 128 * 1024, SIZE = 32 * 1024 * 1024, META = SIZE - E
 // eraseblock is programmed, after the entire SquashFS has been verified.
 struct record {
     char magic[8];
-    uint64_t generation;
+    uint64_t generation, flashed_at;
     uint32_t length;
     unsigned char sha256[32];
     uint32_t crc;
 };
-_Static_assert(sizeof(struct record) == 56 && offsetof(struct record, crc) == 52,
+_Static_assert(sizeof(struct record) == 64 && offsetof(struct record, crc) == 60,
                "unexpected app record layout");
 
 struct slot {
     const char *name, *dev, *block;
     unsigned index, offset;
-    uint64_t generation;
+    uint64_t generation, flashed_at;
 };
 
 static struct slot slots[] = {
-    {"app_a", "/dev/mtd3", "/dev/mtdblock3", 3, 128 * 1024 * 1024, 0},
-    {"app_b", "/dev/mtd4", "/dev/mtdblock4", 4, 160 * 1024 * 1024, 0},
+    {"app_a", "/dev/mtd3", "/dev/mtdblock3", 3, 128 * 1024 * 1024, 0, 0},
+    {"app_b", "/dev/mtd4", "/dev/mtdblock4", 4, 160 * 1024 * 1024, 0, 0},
 };
 
 static int open_slot(const struct slot *s, int flags)
@@ -98,7 +98,7 @@ static uint32_t checksum(const struct record *r)
 static uint64_t generation(const struct record *r)
 {
     unsigned len = le32toh(r->length);
-    if (memcmp(r->magic, "LYRAAPP1", 8) || r->crc != checksum(r) ||
+    if (memcmp(r->magic, "LYRAAPP2", 8) || r->crc != checksum(r) ||
         !len || len > META || len % 4096)
         return 0;
     return le64toh(r->generation);
@@ -114,6 +114,8 @@ static void inspect(struct slot *s, int updating)
         warn("cannot read %s", s->name);
     } else {
         s->generation = generation(&data.r);
+        if (s->generation)
+            s->flashed_at = le64toh(data.r.flashed_at);
     }
     close(fd);
 }
@@ -165,7 +167,8 @@ static void program(int fd, unsigned off, const void *buf, unsigned len)
         errx(1, "NAND verification failed at %#x", off);
 }
 
-static void install(const struct slot *s, uint64_t next, const char *image, const char *sha)
+static void install(const struct slot *s, uint64_t next, const char *image, const char *sha,
+                    const char *timestamp)
 {
     union { struct record r; unsigned char page[PAGE]; } data;
     static unsigned char buf[ERASE];
@@ -179,8 +182,14 @@ static void install(const struct slot *s, uint64_t next, const char *image, cons
         errx(1, "expected a page-aligned LZ4 SquashFS v4 image within slot capacity");
     if (!next || strlen(sha) != 64 || strspn(sha, "0123456789abcdef") != 64)
         errx(1, "invalid generation or SHA-256");
+    errno = 0;
+    uint64_t flashed_at = strtoull(timestamp, NULL, 10);
+    if (errno || !flashed_at || flashed_at > 253402300799ULL ||
+        strspn(timestamp, "0123456789") != strlen(timestamp))
+        errx(1, "invalid host Unix timestamp");
     memset(data.page, 0xff, PAGE);
-    memcpy(data.r.magic, "LYRAAPP1", 8);
+    data.r.flashed_at = htole64(flashed_at);
+    memcpy(data.r.magic, "LYRAAPP2", 8);
     data.r.generation = htole64(next);
     data.r.length = htole32(st.st_size);
     for (unsigned i = 0; i < 32; ++i)
@@ -229,9 +238,9 @@ static void install(const struct slot *s, uint64_t next, const char *image, cons
 
 int main(int argc, char **argv)
 {
-    int updating = argc == 4 && !strcmp(argv[1], "install");
+    int updating = argc == 5 && !strcmp(argv[1], "install");
     if (!updating && (argc != 2 || (strcmp(argv[1], "mount") && strcmp(argv[1], "status"))))
-        errx(1, "usage: obd2-slot mount | status | install IMAGE SHA256");
+        errx(1, "usage: obd2-slot mount | status | install IMAGE SHA256 UNIX_TIME");
     if (updating) {
         int lock = open("/run/obd2-slot.lock", O_CREAT | O_RDWR, 0600);
         if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB))
@@ -242,15 +251,25 @@ int main(int argc, char **argv)
     unsigned best = slots[1].generation > slots[0].generation;
     struct slot *active = &slots[best], *other = &slots[!best];
     if (!strcmp(argv[1], "status")) {
-        printf("app_a=%" PRIu64 " app_b=%" PRIu64 " selected=%s\n",
+        // The actual mount may be a fallback or the previous generation
+        // during an update. Never show the preferred slot as the running one.
+        struct stat st;
+        const struct slot *running = NULL;
+        if (!stat(APP, &st))
+            for (unsigned i = 0; i < 2; ++i)
+                if (st.st_dev == makedev(31, slots[i].index))
+                    running = &slots[i];
+        printf("app_a=%" PRIu64 " app_b=%" PRIu64 " selected=%s"
+               " running=%s flashed_at=%" PRIu64 "\n",
                slots[0].generation, slots[1].generation,
-               active->generation ? active->name : "none");
+               active->generation ? active->name : "none",
+               running ? running->name : "none", running ? running->flashed_at : 0);
         return 0;
     }
     if (updating) {
         if (!active->generation)
             errx(1, "no valid app slot, restore factory firmware");
-        install(other, active->generation + 1, argv[2], argv[3]);
+        install(other, active->generation + 1, argv[2], argv[3], argv[4]);
         return 0;
     }
     struct stat st;

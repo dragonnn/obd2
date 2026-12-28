@@ -51,12 +51,12 @@ update)
 	case "$image" in /tmp/obd2-*) ;; *) exit 1 ;; esac
 	actual=$(sha256sum "$image")
 	[ "${actual%% *}" = "$expected" ] || { echo "Upload checksum mismatch" >&2; exit 1; }
-	"$SLOT" install "$image" "$expected"
+	"$SLOT" install "$image" "$expected" "$4"
 	stop
 	start
 	sleep 1
 	running || { echo "Dashboard failed to start" >&2; exit 1; }
 	"$SLOT" status
 	;;
-*) echo "Usage: $0 start|stop|restart|update IMAGE SHA256" >&2; exit 1 ;;
+*) echo "Usage: $0 start|stop|restart|update IMAGE SHA256 UNIX_TIME" >&2; exit 1 ;;
 esac

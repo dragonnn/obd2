@@ -61,6 +61,8 @@ adb reboot loader
 ```
 
 A full flash resets both app slots to the bundled dashboard at generation 1.
+The timestamped slot format (`LYRAAPP2`) requires this full flash when moving
+from the original A/B firmware.
 For subsequent dashboard changes, run **one** of these commands
 
 ```sh
@@ -86,7 +88,15 @@ logs and fish state. Any old `/mnt/sdcard/obd2` file is ignored.
 Keep `reserve:grow` last. The vendor U-Boot can generate an invalid
 `mtdparts` string when the last partition ends short of the NAND limit.
 Each slot reserves its final 128 KiB eraseblock for a record containing a
-magic value, generation, length, SHA-256 and CRC32. Startup reads one page
+magic value, generation, host Unix flash time, length, SHA-256 and CRC32.
+For USB firmware flashes, `lyra-build flash` timestamps a temporary copy of
+the factory record and repacks and verifies the update before programming.
+App-only updates pass the host time after uploading the image. The time
+marks the start of deployment. Zero means no deployment time was recorded.
+The dashboard's Storage page uses the slot actually mounted at `/run/obd2`,
+which can differ from the highest generation after a fallback.
+
+Startup reads one page
 per slot, checks record CRCs and mounts the highest generation at
 `/run/obd2`. Ties select A. If that mount or executable check fails, the
 launcher tries the other valid slot. It does not hash the entire image at
@@ -164,6 +174,14 @@ under `/mnt/sdcard/fish`.
 
 Fish 3.6.4 is included in the Buildroot image and ADB starts it by default.
 The dashboard selects the partition by device path. The label is optional.
+
+**Settings → Storage** shows SD usage and offers an ext4 format after
+confirmation. Formatting erases files on the first SD partition, including
+saved Wi-Fi profiles. Close any shell or files using the card before
+formatting. The dashboard stops syslog, unmounts the log bind and the
+partition, checks the disk identity again, and restores mounts and logging
+afterwards. The USB service logs to `/run/usbdevice.log` so ADB can stay
+connected during this operation.
 
 ## Rockchip multimedia stack
 

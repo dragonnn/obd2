@@ -379,18 +379,51 @@ fn stronger_lte_signals_light_more_bars() {
 }
 
 pub fn bind_sd_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
-    use crate::{SdState, Storage, sd::MountError};
+    use crate::{Storage, sd::SdEvent};
 
     let weak = ui.as_weak();
-    let sd = ctx.sd.clone();
+    let view = ui.global::<Storage>();
+    let events = ctx.sd_events.clone();
+    view.on_refresh(move || {
+        let _ = events.send(SdEvent::Refresh);
+    });
+    let events = ctx.sd_events.clone();
+    let disk = Rc::new(std::cell::Cell::new(None));
+    let selected = disk.clone();
+    view.on_format_card(move || {
+        if let Some(id) = selected.take() {
+            let _ = events.send(SdEvent::Format(id));
+        }
+    });
+
+    let mut updates = ctx.sd_updates.subscribe();
     slint::spawn_local(async move {
-        let state = match sd.wait_for_mount().await {
-            Ok(_) => SdState::Mounted,
-            Err(MountError::Missing) => SdState::Missing,
-            Err(_) => SdState::Failed,
-        };
-        if let Some(ui) = weak.upgrade() {
-            ui.global::<Storage>().set_state(state);
+        loop {
+            {
+                let Some(ui) = weak.upgrade() else { break };
+                let view = ui.global::<Storage>();
+                let snapshot = updates.borrow_and_update();
+                let info = &snapshot.details;
+                disk.set(if snapshot.busy { None } else { info.disk });
+                view.set_can_format(disk.get().is_some());
+                view.set_state(snapshot.state);
+                view.set_busy(snapshot.busy);
+                view.set_formatting(snapshot.formatting);
+                view.set_message(snapshot.message.as_str().into());
+                view.set_slot(info.slot.as_str().into());
+                view.set_flashed(info.flashed.as_str().into());
+                if let Some(usage) = &info.usage {
+                    view.set_used(usage.used.as_str().into());
+                    view.set_free(usage.free.as_str().into());
+                    view.set_total(usage.total.as_str().into());
+                    view.set_fraction(usage.fraction);
+                } else {
+                    view.set_total("".into());
+                }
+            }
+            if updates.changed().await.is_err() {
+                break;
+            }
         }
     })
     .expect("spawn on the Slint event loop")

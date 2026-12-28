@@ -403,10 +403,12 @@ pub async fn start(ctx: AppContext, mut requests: mpsc::UnboundedReceiver<WifiEv
             tokio::time::sleep(RETRY).await;
             continue;
         }
-        let path = profile_path(ctx.sd.wait_for_mount().await);
+        let mount = ctx.sd.wait_for_mount().await;
+        let changed = ctx.sd.mount_changed();
+        let path = profile_path(mount);
         let reason = match Profiles::load(&path) {
             Ok(profiles) => {
-                if let Err(error) = serve(
+                let service = serve(
                     board::SOCKET,
                     path,
                     profiles,
@@ -414,10 +416,12 @@ pub async fn start(ctx: AppContext, mut requests: mpsc::UnboundedReceiver<WifiEv
                     &mut requests,
                     &mut visible,
                     Some(board::Dhcp::default()),
-                )
-                .await
-                {
-                    warn!(%error, "Wi-Fi service stopped");
+                );
+                tokio::select! {
+                    Ok(()) = changed => continue,
+                    result = service => if let Err(error) = result {
+                        warn!(%error, "Wi-Fi service stopped");
+                    }
                 }
                 "Wi-Fi unavailable"
             }

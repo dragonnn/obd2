@@ -12,6 +12,12 @@ import zlib
 SLOT = 32 * 1024 * 1024
 ERASE = 128 * 1024
 RECORD = SLOT - ERASE
+HEADER = struct.Struct("<8sQQI32s")
+
+
+def factory_record(size, digest, flashed_at):
+    header = HEADER.pack(b"LYRAAPP2", 1, flashed_at, size, digest)
+    return header + struct.pack("<I", zlib.crc32(header))
 
 
 def build(binary, output, factory):
@@ -30,8 +36,8 @@ def build(binary, output, factory):
         if factory:
             # One identical image for both slots. Equal generations select A.
             digest = hashlib.sha256(image.read_bytes()).digest()
-            header = struct.pack("<8sQI32s", b"LYRAAPP1", 1, size, digest)
-            header += struct.pack("<I", zlib.crc32(header))
+            # Zero until lyra-build flash stages a timestamped copy.
+            header = factory_record(size, digest, 0)
             with image.open("ab") as f:
                 f.write(b"\xff" * (RECORD - size))
                 f.write(header.ljust(2048, b"\xff"))

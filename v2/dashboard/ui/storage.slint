@@ -1,0 +1,17 @@
+export enum SdState { mounting, mounted, missing, failed }
+
+export global Storage {
+    in property <SdState> state: SdState.mounting;
+    in property <string> used;
+    in property <string> free;
+    in property <string> total;
+    in property <float> fraction;
+    in property <string> slot;
+    in property <string> flashed;
+    in property <bool> can-format;
+    in property <bool> busy;
+    in property <bool> formatting;
+    in property <string> message;
+    callback refresh();
+    callback format-card();
+}

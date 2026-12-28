@@ -1,8 +1,10 @@
 import { SettingsColors } from "settings-colors.slint";
-import { IconDisplay, IconSet, Icon } from "../icons.slint";
+import { IconDisplay, IconSet, LabIconSet, Icon } from "../icons.slint";
 import { LogsPage } from "logs.slint";
 import { PowerMenu } from "power-menu.slint";
 import { ScreenSettings } from "screen-settings.slint";
+import { StorageSettings } from "storage-settings.slint";
+import { Storage } from "../storage.slint";
 import { NetworkSettings } from "network-settings.slint";
 import { DebugPage, DebugCard } from "../debug/mod.slint";
 
@@ -93,13 +95,13 @@ component MainMenu inherits HorizontalLayout {
     }
 }
 
-enum SettingsPage { menu, screen, network }
+enum SettingsPage { menu, screen, network, storage }
 
 component SettingsMenu inherits Rectangle {
     callback selected(SettingsPage);
 
     MenuAction {
-        x: root.width / 4 - self.width / 2;
+        x: root.width / 6 - self.width / 2;
         width: 230px;
         icon: IconSet.Monitor;
         label: "Screen";
@@ -107,11 +109,19 @@ component SettingsMenu inherits Rectangle {
     }
 
     MenuAction {
-        x: root.width * 3 / 4 - self.width / 2;
+        x: root.width / 2 - self.width / 2;
         width: 230px;
         icon: IconSet.Wifi;
         label: "Network";
         selected => { root.selected(SettingsPage.network); }
+    }
+
+    MenuAction {
+        x: root.width * 5 / 6 - self.width / 2;
+        width: 230px;
+        icon: LabIconSet.CardSd;
+        label: "Storage";
+        selected => { root.selected(SettingsPage.storage); }
     }
 }
 
@@ -131,7 +141,7 @@ export component MenuPage inherits Rectangle {
     background: #000000;
 
     menu-swipe := SwipeGestureHandler {
-        enabled: !root.debug-menu-open;
+        enabled: !root.debug-menu-open && !Storage.formatting;
         handle-swipe-right: root.submenu-open && !screen.brightness-adjusting;
 
         swiped => {
@@ -213,6 +223,11 @@ export component MenuPage inherits Rectangle {
                     visible: root.settings-page == SettingsPage.screen;
                     brightness <=> root.brightness;
                     brightness-changed(value) => { root.brightness-changed(value); }
+                }
+
+                StorageSettings {
+                    visible: root.settings-page == SettingsPage.storage;
+                    back => { root.settings-page = SettingsPage.menu; }
                 }
 
                 NetworkSettings {

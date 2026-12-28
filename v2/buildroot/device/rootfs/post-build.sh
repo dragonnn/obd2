@@ -113,4 +113,8 @@ fi
     # Keep the mountpoint on the read-only rootfs, even on a clean build.
     mkdir -p "$root/mnt/sdcard"
     rm -f "$root/usr/bin/obd2" "$root/etc/init.d/S00sdcard"
+    # adbd inherits the USB service's open log for its entire lifetime.
+    # Keep that descriptor off the removable card so it can be unmounted.
+    sed -i 's|/var/log/usbdevice.log|/run/usbdevice.log|g' \
+        "$root/usr/bin/usbdevice" "$root/etc/init.d/S50usbdevice.sh"
 )
