@@ -1,0 +1,17 @@
+Subject: [PATCH] arm: pack only the shared logo on Lyra CO6300
+
+--- kernel-6.1/scripts/mkimg
++++ kernel-6.1/scripts/mkimg
+@@ -52 +52,5 @@
+-[ -f ${LOGO_KERNEL_PATH} ] && LOGO_KERNEL=logo_kernel.bmp
++# Both CO6300 logo properties use logo.bmp. U-Boot reads the entire resource.
++LOGO_KERNEL=
++if [ "${DTB##*/}" != rk3506b-luckfox-lyra-zero-w-co6300.dtb ] && [ -f "${LOGO_KERNEL_PATH}" ]; then
++	LOGO_KERNEL=logo_kernel.bmp
++fi
+@@ -236 +240 @@
+-	if [ -f ${LOGO_KERNEL_PATH} ]; then
++	if [ -n "${LOGO_KERNEL}" ]; then
+@@ -245 +249 @@
+-	if [ -f ${LOGO_KERNEL_PATH} ]; then
++	if [ -n "${LOGO_KERNEL}" ]; then
