@@ -49,22 +49,69 @@ Generated images appear in `sdk/rockdev/` (normally a symlink to
 `./lyra-build buildroot-config`; partial targets include `rootfs`, `kernel`,
 `uboot`, and `firmware`.
 
-For dashboard development, run `./lyra-build obd2` to rebuild the application
-and deploy it over ADB. Repeated runs reuse Cargo's compiled dependencies in
+## Dashboard updates on SPI NAND
+
+The first migration requires a full firmware flash over USB-C. With the Lyra
+connected and the SDK configured for SPI NAND, run
+
+```sh
+./lyra-build firmware  # use ./lyra-build build on a fresh SDK
+adb reboot loader
+./lyra-build flash
+```
+
+A full flash resets both app slots to the bundled dashboard at generation 1.
+For subsequent dashboard changes, run **one** of these commands
+
+```sh
+./lyra-build obd2-ssh  # Wi-Fi, SSH/SCP
+./lyra-build obd2      # USB-C, ADB
+```
+
+Both commands cross-compile the application and package `sdk/obd2.sqfs` as
+LZ4-HC SquashFS with 128 KiB blocks. They upload to RAM under `/tmp`. The
+device checks SHA-256, clears the inactive slot's generation record, programs
+the required NAND eraseblocks and compares every byte on readback. Once a
+test mount succeeds, it writes the next generation record and restarts the
+dashboard. No reboot is needed. The SD card still holds Wi-Fi settings,
+logs and fish state. Any old `/mnt/sdcard/obd2` file is ignored.
+
+| Partition | Offset | Size | Purpose |
+| --- | ---: | ---: | --- |
+| mtd2 | 32 MiB | 96 MiB | Read-only root filesystem |
+| mtd3 | 128 MiB | 32 MiB | app_a |
+| mtd4 | 160 MiB | 32 MiB | app_b |
+| mtd5 | 192 MiB | Remaining | Reserved, unmounted |
+
+Keep `reserve:grow` last. The vendor U-Boot can generate an invalid
+`mtdparts` string when the last partition ends short of the NAND limit.
+Each slot reserves its final 128 KiB eraseblock for a record containing a
+magic value, generation, length, SHA-256 and CRC32. Startup reads one page
+per slot, checks record CRCs and mounts the highest generation at
+`/run/obd2`. Ties select A. If that mount or executable check fails, the
+launcher tries the other valid slot. It does not hash the entire image at
+boot or detect crashes after launch. A required bad block stops an update
+because raw mtdblock cannot remap it.
+
+On the board, inspect the records and actual mount with
+
+```sh
+obd2-slot status
+grep ' /run/obd2 ' /proc/mounts
+```
+
+If the dashboard cannot start Wi-Fi, use USB ADB. A full factory flash
+restores both slots. If Linux cannot start ADB, enter hardware loader mode
+before running `./lyra-build flash`.
+
+SSH defaults to `root@192.168.90.115` using `~/.ssh/id_ed25519_lyra`.
+Override with `LYRA_SSH_HOST`, `LYRA_SSH_USER` or `LYRA_SSH_KEY`.
+Use `LYRA_ADB_SERIAL` if multiple USB devices are connected.
+Both app commands reuse Cargo's compiled dependencies under
 `sdk/buildroot/output/rockchip_rk3506_luckfox/build/obd2-dashboard/target/`.
-Source syncing detects changed contents and removed files while preserving
-unchanged file timestamps. The first build compiles any missing dependencies;
-`./lyra-build clean` and full image/rootfs builds invalidate this package cache.
+Full rootfs builds and `./lyra-build clean` invalidate this cache.
 
-`./lyra-build obd2-ssh` performs the same build and deploys it over SSH/SCP, so
-no USB cable is required. It targets `root@192.168.89.107` using
-`~/.ssh/id_ed25519_lyra`, whose public half is installed into the rootfs by
-`device/rootfs/root/.ssh/authorized_keys`. Override the target with
-`LYRA_SSH_HOST`, `LYRA_SSH_USER` or `LYRA_SSH_KEY`.
-
-Both deploy actions address the board explicitly, so a second ADB transport (for
-example a phone found by mDNS discovery) no longer breaks `./lyra-build obd2`.
-Set `LYRA_ADB_SERIAL` if the board is not the only USB ADB device.
+## Board peripherals
 
 The CO6300 board configuration includes an interrupt-driven CST3530 touchscreen
 driver. See [CST3530 wiring and validation](cst3530.md) before connecting it.

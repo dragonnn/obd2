@@ -36,8 +36,9 @@ build_obd2_binary() {
             if grep -q "^BR2_PER_PACKAGE_DIRECTORIES=y$" "$output/.config"; then
                 target_dir="$output/per-package/obd2-dashboard/target"
             fi
-            install -D -m 0755 "$target_dir/usr/bin/obd2" /sdk/obd2'
-    test -x "$project_dir/sdk/obd2"
+            install -D -m 0755 "$target_dir/usr/bin/obd2" /sdk/obd2
+            PATH="$output/host/bin:$PATH" python3 /project/device/obd2/mkimage.py /sdk/obd2 /sdk/obd2.sqfs'
+    test -s "$project_dir/sdk/obd2.sqfs"
 }
 
 # SSH deployment target for the obd2-ssh action. The defaults match the key
@@ -144,34 +145,40 @@ case "$action" in
             exit 1
         fi
 
+        python3 "$project_dir/device/obd2/verify.py" "$project_dir"
         exec "$flash_tool" uf "$firmware"
         ;;
-    obd2)
-        # Deploy the freshly built dashboard over ADB. This avoids rebuilding
-        # or reflashing the complete firmware image.
-        # Resolve the serial first so a missing or ambiguous device fails
-        # before the build starts.
-        lyra_serial=$(lyra_adb_serial)
+    obd2|obd2-ssh)
+        if [[ "$action" == obd2 ]]; then
+            serial=$(lyra_adb_serial)
+            remote=(adb -s "$serial" shell)
+        else
+            target="$lyra_ssh_user@$lyra_ssh_host"
+            remote=(ssh "${lyra_ssh_opts[@]}" "$target")
+        fi
+        # Probe before uploading. Older firmware has no update command.
+        status=$("${remote[@]}" /usr/sbin/obd2-slot status) || exit 1
+        if [[ "$status" != *"selected=app_"* ]]; then
+            echo "Install the A/B firmware with ./lyra-build flash first." >&2
+            exit 1
+        fi
+        echo "$status"
         build_obd2_binary
-        adb -s "$lyra_serial" shell /etc/init.d/S15obd2-dashboard stop
-        adb -s "$lyra_serial" push "$project_dir/sdk/obd2" /mnt/sdcard/obd2
-        adb -s "$lyra_serial" shell /etc/init.d/S15obd2-dashboard start
-        ;;
-    obd2-ssh)
-        # Same build as obd2, but deployed over SSH/SCP so no USB/ADB cable is
-        # needed. The new binary is uploaded to a temporary name on the SD card
-        # while the running dashboard keeps serving, so a failed transfer leaves
-        # the current dashboard untouched and the display is only blank for the
-        # rename + restart. The temporary file is on the SD card as well, so the
-        # rename is an atomic same-filesystem move rather than a copy.
-        build_obd2_binary
-        lyra_target="$lyra_ssh_user@$lyra_ssh_host"
-        echo "Deploying to $lyra_target over SSH"
-        scp "${lyra_ssh_opts[@]}" "$project_dir/sdk/obd2" "$lyra_target:/mnt/sdcard/obd2.new"
-        ssh "${lyra_ssh_opts[@]}" "$lyra_target" /etc/init.d/S15obd2-dashboard stop
-        ssh "${lyra_ssh_opts[@]}" "$lyra_target" \
-            'chmod 0755 /mnt/sdcard/obd2.new && mv -f /mnt/sdcard/obd2.new /mnt/sdcard/obd2'
-        ssh "${lyra_ssh_opts[@]}" "$lyra_target" /etc/init.d/S15obd2-dashboard start
+        image="$project_dir/sdk/obd2.sqfs"
+        digest=$(sha256sum "$image")
+        upload=$("${remote[@]}" mktemp /tmp/obd2-XXXXXX)
+        upload=${upload%$'\r'}
+        [[ "$upload" =~ ^/tmp/obd2-[a-zA-Z0-9]{6}$ ]] || {
+            echo "Unexpected temporary upload path: $upload" >&2
+            exit 1
+        }
+        trap '"${remote[@]}" rm -f "$upload" || true' EXIT
+        if [[ "$action" == obd2 ]]; then
+            adb -s "$serial" push "$image" "$upload"
+        else
+            scp "${lyra_ssh_opts[@]}" "$image" "$target:$upload"
+        fi
+        "${remote[@]}" /etc/init.d/S15obd2-dashboard update "$upload" "${digest%% *}"
         ;;
     download)
         mkdir -p "$project_dir/sdk"
@@ -222,6 +229,7 @@ case "$action" in
                 grep -q "source \"package/fish/Config.in\"" buildroot/package/Config.in || \
                     sed -i "/source \"package\\/sed\\/Config.in\"/i source \"package/fish/Config.in\"" buildroot/package/Config.in
                 install -D /project/device/rockchip/.chips/rk3506/luckfox_lyra_zero-w_buildroot_spinand_defconfig device/rockchip/.chips/rk3506/luckfox_lyra_zero-w_buildroot_spinand_defconfig
+                install -D /project/device/rockchip/.chips/rk3506/parameter-lyra-spinand.txt device/rockchip/.chips/rk3506/parameter-lyra-spinand.txt
                 bash /project/device/u-boot/sync-boot-uart.sh
                 install -m 0644 /project/device/u-boot/logo-co6300.bmp kernel/logo.bmp
                 install -D -m 0755 /project/device/rootfs/post-rootfs-cleanup.sh device/rockchip/common/post-hooks/99-clean-generated-files.sh
@@ -239,6 +247,16 @@ case "$action" in
                 for patch_file in /project/patches/*.patch; do
                     patch_name=${patch_file##*/}
                     echo "Applying $patch_name"
+                    # These insertion-only patches also apply on top of
+                    # themselves with GNU patch. Check the exact context first.
+                    case "$patch_name" in
+                        cst3530-touch-integration.patch|disable-rk-rootfs-bootanim.patch|disable-rk-rootfs-frecon.patch)
+                            if ! git apply -p0 --unidiff-zero --reverse --check "$patch_file" 2>/dev/null; then
+                                git apply -p0 --unidiff-zero "$patch_file"
+                            fi
+                            continue
+                            ;;
+                    esac
                     if patch --dry-run --forward --batch -p0 < "$patch_file" >/dev/null 2>&1; then
                         patch --forward --batch -p0 < "$patch_file"
                     elif patch --dry-run --reverse --batch -p0 < "$patch_file" >/dev/null 2>&1; then
@@ -276,6 +294,7 @@ case "$action" in
                 grep -q "source \"package/fish/Config.in\"" buildroot/package/Config.in || \
                     sed -i "/source \"package\\/sed\\/Config.in\"/i source \"package/fish/Config.in\"" buildroot/package/Config.in
                 install -D /project/device/rockchip/.chips/rk3506/luckfox_lyra_zero-w_buildroot_spinand_defconfig device/rockchip/.chips/rk3506/luckfox_lyra_zero-w_buildroot_spinand_defconfig
+                install -D /project/device/rockchip/.chips/rk3506/parameter-lyra-spinand.txt device/rockchip/.chips/rk3506/parameter-lyra-spinand.txt
                 bash /project/device/u-boot/sync-boot-uart.sh
                 install -m 0644 /project/device/u-boot/logo-co6300.bmp kernel/logo.bmp
                 install -D -m 0755 /project/device/rootfs/post-rootfs-cleanup.sh device/rockchip/common/post-hooks/99-clean-generated-files.sh
@@ -293,6 +312,16 @@ case "$action" in
                 for patch_file in /project/patches/*.patch; do
                     patch_name=${patch_file##*/}
                     echo "Applying $patch_name"
+                    # These insertion-only patches also apply on top of
+                    # themselves with GNU patch. Check the exact context first.
+                    case "$patch_name" in
+                        cst3530-touch-integration.patch|disable-rk-rootfs-bootanim.patch|disable-rk-rootfs-frecon.patch)
+                            if ! git apply -p0 --unidiff-zero --reverse --check "$patch_file" 2>/dev/null; then
+                                git apply -p0 --unidiff-zero "$patch_file"
+                            fi
+                            continue
+                            ;;
+                    esac
                     if patch --dry-run --forward --batch -p0 < "$patch_file" >/dev/null 2>&1; then
                         patch --forward --batch -p0 < "$patch_file"
                     elif patch --dry-run --reverse --batch -p0 < "$patch_file" >/dev/null 2>&1; then

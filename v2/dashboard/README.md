@@ -55,8 +55,13 @@ Slint continues receiving input events at their original rate. It does not inter
 `show-touch-indicators` property to `false` to hide the diagnostic overlay.
 The hook records up to ten contacts; widget gesture handling remains Slint's.
 
-From `../buildroot`, `./lyra-build obd2` rebuilds the application and deploys it to
-`/mnt/sdcard/obd2`, then restarts the dashboard. No firmware reflash is needed.
+From `../buildroot`, run `./lyra-build obd2` over USB ADB or
+`./lyra-build obd2-ssh` over Wi-Fi. Both rebuild the dashboard, verify and
+commit it to the inactive SPI NAND app slot, and restart it from
+`/run/obd2/obd2`. The SD card no longer overrides the executable.
+See [A/B setup and recovery](../buildroot/README.md#dashboard-updates-on-spi-nand)
+for the one-time firmware migration.
+
 The coordinate and contact-state checks can also run on the host:
 
 ```sh

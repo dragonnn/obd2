@@ -91,3 +91,24 @@ if [ -n "$FB_TEST_CC" ]; then
         "$FB_IMAGE_SOURCE" -o "$TARGET_DIR/usr/bin/fb-image" -lpng -ljpeg
     chmod 0755 "$TARGET_DIR/usr/bin/fb-image"
 fi
+
+# Rockchip snapshots the target before this hook. Update the tree which
+# fs/common.mk actually packs, including on incremental builds.
+(
+    set -eu
+    root="$TARGET_DIR"
+    if grep -q '^BR2_PACK_EXTRA_TARGET=y$' "${BR2_CONFIG:-$TARGET_DIR/../.config}"; then
+        root=/sdk/output/buildroot/target
+    fi
+    install -m 0755 /project/device/rootfs/etc/init.d/S15obd2-dashboard \
+        "$root/etc/init.d/S15obd2-dashboard"
+    "${FB_TEST_CC:?missing Buildroot compiler}" ${TARGET_CFLAGS:-} ${TARGET_LDFLAGS:-} \
+        -Os -Wall -Wextra /project/device/obd2/obd2-slot.c -o "$root/usr/sbin/obd2-slot" -lz
+
+    # The SDK packer maps both app_a and app_b to the same factory image.
+    PATH="$HOST_DIR/bin:$PATH" python3 /project/device/obd2/mkimage.py --factory \
+        "$TARGET_DIR/usr/bin/obd2" "$BINARIES_DIR/app.img"
+    mkdir -p /sdk/output/firmware
+    ln -rsf "$BINARIES_DIR/app.img" /sdk/output/firmware/app.img
+    rm -f "$root/usr/bin/obd2"
+)

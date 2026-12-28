@@ -1,37 +1,62 @@
 #!/bin/sh
+set -eu
 
-DEFAULT_DAEMON=/usr/bin/obd2
-SD_DAEMON=/mnt/sdcard/obd2
+DAEMON=/run/obd2/obd2
 PIDFILE=/run/obd2-dashboard.pid
+SLOT=/usr/sbin/obd2-slot
 
-case "$1" in
-start)
-	DAEMON="$DEFAULT_DAEMON"
-	# Allow an app pushed to the SD card to override the immutable rootfs
-	# binary. adb push commonly creates files without execute permission, so
-	# make the override executable before starting it.
-	if [ -f "$SD_DAEMON" ]; then
-		chmod 0755 "$SD_DAEMON" 2>/dev/null || exit 0
-		DAEMON="$SD_DAEMON"
-		echo "Starting SD-card dashboard: $DAEMON"
+# Serialize boot, manual restarts and deployments. Never pass the lock to the UI.
+exec 9>/run/obd2-dashboard.lock
+flock -n 9 || { echo "Dashboard operation in progress" >&2; exit 1; }
+
+running() {
+	[ -s "$PIDFILE" ] && [ "$(readlink "/proc/$(cat "$PIDFILE")/exe")" = "$DAEMON" ]
+}
+
+stop() {
+	if running; then
+		start-stop-daemon -K -p "$PIDFILE" -x "$DAEMON"
+		for delay in $(seq 1 50); do
+			running || break
+			sleep 0.1
+		done
+		if running; then
+			start-stop-daemon -K -s KILL -p "$PIDFILE" -x "$DAEMON"
+			sleep 0.1
+		fi
 	fi
-	[ -x "$DAEMON" ] || exit 0
-	# LinuxKMS software rendering uses the display directly. The explicit
-	# linuxfb flag keeps this board on /dev/fb0 rather than Wayland/X11.
+	rm -f "$PIDFILE"
+	if [ -x "$DAEMON" ] || grep -q ' /run/obd2 ' /proc/mounts; then
+		umount /run/obd2
+	fi
+}
+
+start() {
+	if running; then return; fi
+	if [ -x "$DAEMON" ]; then stop; fi
+	"$SLOT" mount
 	SLINT_BACKEND=linuxkms-software \
 	SLINT_BACKEND_LINUXFB=1 \
 	SLINT_KMS_ROTATION=90 \
-	start-stop-daemon --start --background --make-pidfile --pidfile "$PIDFILE" \
-		--exec "$DAEMON" -- -q
-	;;
-stop)
-	[ -f "$PIDFILE" ] && start-stop-daemon --stop --retry TERM/5/KILL --pidfile "$PIDFILE"
-	rm -f "$PIDFILE"
-	;;
-restart)
-	"$0" stop
-	"$0" start
-	;;
-esac
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- -q 9>&-
+}
 
-exit 0
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart) stop; start ;;
+update)
+	image=$2
+	expected=$3
+	case "$image" in /tmp/obd2-*) ;; *) exit 1 ;; esac
+	actual=$(sha256sum "$image")
+	[ "${actual%% *}" = "$expected" ] || { echo "Upload checksum mismatch" >&2; exit 1; }
+	"$SLOT" install "$image" "$expected"
+	stop
+	start
+	sleep 1
+	running || { echo "Dashboard failed to start" >&2; exit 1; }
+	"$SLOT" status
+	;;
+*) echo "Usage: $0 start|stop|restart|update IMAGE SHA256" >&2; exit 1 ;;
+esac
