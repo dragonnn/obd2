@@ -43,4 +43,15 @@ endef
 
 OBD2_DASHBOARD_POST_INSTALL_TARGET_HOOKS += OBD2_DASHBOARD_INSTALL_FONT
 
+# The per-package merge can overwrite rebuilt tools with old copies from
+# dependent packages. Use the owning packages' files before target stripping.
+ifeq ($(BR2_PER_PACKAGE_DIRECTORIES),y)
+define OBD2_DASHBOARD_REFRESH_UDEV
+	$(INSTALL) -m 0755 $(PER_PACKAGE_DIR)/kmod/target/usr/lib/libkmod.so.*.*.* $(TARGET_DIR)/usr/lib/
+	$(INSTALL) -m 0755 $(PER_PACKAGE_DIR)/eudev/target/usr/sbin/udevd $(TARGET_DIR)/usr/sbin/
+	$(INSTALL) -m 0755 $(PER_PACKAGE_DIR)/eudev/target/usr/bin/udevadm $(TARGET_DIR)/usr/bin/
+endef
+OBD2_DASHBOARD_TARGET_FINALIZE_HOOKS += OBD2_DASHBOARD_REFRESH_UDEV
+endif
+
 $(eval $(cargo-package))

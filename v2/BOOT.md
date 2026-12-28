@@ -7,8 +7,8 @@ BusyBox init and the Slint dashboard directly from an A/B SquashFS slot.
 **Reading the kernel during panel startup brought Linux forward by
 218.3 ms.** The instrumented dashboard copied its first frame at **2.627 s**,
 187 ms earlier than the single-logo baseline. U-Boot kept all 230 ms of
-panel waits. The next large interval to investigate is the **611 ms**
-between starting `/sbin/init` and opening the app slot.
+panel waits. Of the **611 ms** between starting `/sbin/init` and opening the
+app slot, the largest measured phase was udev startup at about 199 ms.
 
 ## Production timeline
 
@@ -136,6 +136,54 @@ The cells give logo start and end, the three wait durations in table
 order, FIT load start and successful reuse time, then bytes reused.
 All times are in microseconds. The last two cells are zero on fallback.
 
+## Where the 611 ms before the app slot goes
+
+On production firmware the median interval from `Run /sbin/init` to the
+first active-slot MTD message was **610.7 ms** across three reboots.
+It measured **616.1 ms** on the first boot after restoring production.
+
+A temporary BusyBox build sampled the monotonic clock at applet entry,
+before each init action and before external shell commands. Kernel log
+markers aligned the clocks. The startup scripts, kernel and dashboard
+were unchanged. The three instrumented reboots took 629.2, 629.7 and
+637.6 ms. The **19 ms** median difference includes the cost of tracing
+and run-to-run variation. The table gives measured phase medians without
+rescaling them to the production time.
+
+| Phase | Median | Root reads through end of phase |
+| --- | ---: | ---: |
+| Kernel starts init to first BusyBox sysinit action | 149.7 ms | sysfs unavailable |
+| [inittab](buildroot/device/rootfs/etc/inittab) mounts, directories, links and hostname | 70.5 ms | 1,944 KiB |
+| Start rcS and bring up loopback | 31.0 ms | 2,076 KiB |
+| Start syslogd and klogd | 40.5 ms | 2,148 KiB |
+| [S10udev](buildroot/device/rootfs/etc/init.d/S10udev) until CAN script starts | 198.9 ms | 3,972 KiB |
+| [S14can0](buildroot/device/rootfs/etc/init.d/S14can0) while input discovery runs | 112.6 ms | 5,024 KiB |
+| [S15 launcher](buildroot/device/rootfs/etc/init.d/S15obd2-dashboard) to active slot open | 27.5 ms | 5,032 KiB at slot helper launch |
+
+The read counts come from the sectors read field in
+`/sys/block/mtdblock2/stat`. They cover all root filesystem activity
+since boot, including concurrent work. The final sample precedes the
+slot open by about 12 ms. The first usable sample, immediately after
+the virtual mounts, already showed 1,892 KiB.
+
+**BusyBox.** About 124 ms elapsed before the first marker inside BusyBox,
+including binary and library loading. The first trace marker reached the
+kernel log about 15 ms after sampling the clock, so the following
+interval includes substantial instrumentation overhead. The four
+separate `ln` commands to create the standard file descriptor links took
+21.5 ms combined.
+
+**udev.** The shell launched the daemon about 301 ms after Linux started
+init. Another 130 ms elapsed before its first log line. That line follows
+socket setup and precedes built-in initialization and rule loading in
+eudev 3.2.14. CAN startup began about 60 ms later. Root reads increased
+by 1,824 KiB during S10. There was no global settle wait.
+
+**CAN and input.** S14 launched six `ip` processes. The first invocation
+to the second took 63 ms while `udevadm` was also running. The remaining
+five through launcher entry took 40 ms. Both jobs share the NAND bus.
+The trace cannot assign the entire interval to CAN.
+
 ## What to try next
 
 ### 1. Profile the remaining U-Boot work
@@ -148,26 +196,22 @@ A smaller independent test is to rotate the 928 × 260 bitmap at build time.
 U-Boot currently rotates the decoded image by 90° in a per-pixel loop.
 Check orientation, stride and the Linux handoff before adopting it.
 
-### 2. Reduce early userspace reads
+### 2. Reduce early userspace reads and process launches
 
-The first udevd log arrives **418 ms** after Linux starts init. Time the
-BusyBox mounts, console output, logging services and daemon startup within
-that interval. The next **193 ms** until the slot opens include the rest
-of daemon startup, [input discovery](buildroot/device/rootfs/etc/init.d/S10udev),
-[CAN setup](buildroot/device/rootfs/etc/init.d/S14can0) and the launcher.
-There is no global udev settle left to remove.
+**Test one `ip -batch -` invocation for both CAN interfaces.** On
+the running Lyra, six read-only `ip link show` commands took 41.7 ms in
+separate processes and 8.3 ms in one batch. Each of three trials averaged
+12 groups with warm caches. The 33 ms difference estimates process
+overhead. Measure actual boot with the bitrate, restart settings and both
+links verified, and check that libinput still sees the touchscreen when
+the dashboard starts earlier.
 
-The root filesystem uses 128 KiB LZ4 blocks and 128 KiB read-ahead. In the
-three prefetch profiling boots, root partition reads reached 7.11 MiB by
-Rust `main()` and 10.31 MiB by the first frame, compared with 4.36 MiB from
-the app slot by that frame. These counters include other running services.
-
-Record `/sys/block/mtdblock2/stat` at each boundary.
+The root filesystem uses 128 KiB LZ4 blocks and 128 KiB read-ahead.
 Test 64 KiB root blocks and smaller root read-ahead separately. Set
 read-ahead early enough to cover startup. The existing 8 KiB app tuning
-runs in S15, after most of this interval. Also test moving the S50 SSH
-startup work past the first frame while preserving access if the UI fails.
-Keep input properties ready for libinput and both CAN interfaces up.
+runs in S15, after most of this interval. In the three kernel prefetch
+profiling boots, root reads reached 7.11 MiB by Rust `main()` and
+10.31 MiB by the first frame, compared with 4.36 MiB from the app slot.
 
 ### 3. Profile the remaining dashboard and kernel work
 

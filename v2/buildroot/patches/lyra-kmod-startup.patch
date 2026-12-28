@@ -1,0 +1,15 @@
+Subject: [PATCH] buildroot: avoid loading OpenSSL for module metadata on Lyra
+
+The dashboard uses libkmod through eudev. Without kmod tools there is no
+consumer for the optional PKCS#7 signer details. Keep module loading and
+kernel signature enforcement unchanged.
+
+--- buildroot/package/kmod/kmod.mk
++++ buildroot/package/kmod/kmod.mk
+@@ -58,3 +58,5 @@
+-ifeq ($(BR2_PACKAGE_OPENSSL),y)
++ifeq ($(BR2_PACKAGE_OBD2_DASHBOARD):$(BR2_PACKAGE_KMOD_TOOLS),y:)
++KMOD_CONF_OPTS += --without-openssl
++else ifeq ($(BR2_PACKAGE_OPENSSL),y)
+ KMOD_DEPENDENCIES += openssl
+ KMOD_CONF_OPTS += --with-openssl

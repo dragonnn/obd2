@@ -52,8 +52,7 @@ def check(project, fw, timestamp=0):
         return subprocess.check_output([unpack, "-cat", fs, path])
 
     for script in ("etc/inittab", "etc/init.d/S00loopback", "etc/init.d/S10udev",
-                   "etc/init.d/S14can0", "etc/init.d/S15obd2-dashboard",
-                   "etc/init.d/S99udev-coldplug"):
+                   "etc/init.d/S15obd2-dashboard", "etc/init.d/S99udev-coldplug"):
         require(extract(root, script) == (project / "device/rootfs" / script).read_bytes(),
                 f"stale {script}")
     paths = subprocess.check_output(
@@ -61,6 +60,7 @@ def check(project, fw, timestamp=0):
     ).splitlines()
     require("squashfs-root/mnt/sdcard" in paths, "missing SD mountpoint")
     require("squashfs-root/etc/init.d/S00sdcard" not in paths, "stale SD boot service")
+    require("squashfs-root/etc/init.d/S14can0" not in paths, "stale CAN boot service")
     require("squashfs-root/usr/sbin/mkfs.ext4" in paths, "missing SD formatter")
     require(b"LOG_FILE=/run/usbdevice.log" in extract(root, "usr/bin/usbdevice"),
             "USB logging would prevent SD unmount")

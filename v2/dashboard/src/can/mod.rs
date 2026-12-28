@@ -1,3 +1,4 @@
-//can0 = OBD2, can1 = LISTEN
+#[cfg(feature = "board-kms")]
+pub mod link;
 pub mod listen;
 pub mod obd2;

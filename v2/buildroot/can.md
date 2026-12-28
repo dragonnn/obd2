@@ -1,8 +1,11 @@
 # CAN and OBD-II
 
 The board image enables both RK3506 controllers as the Linux SocketCAN
-interfaces `can0` and `can1`. The init script configures both for Classical CAN
-at 500 kbit/s with automatic bus-off recovery after 100 ms. Both raw CAN sockets
+interfaces `can0` and `can1`. The [dashboard](../dashboard/src/can/link.rs)
+configures each controller over netlink for Classical CAN at 500 kbit/s with
+automatic bus-off recovery after 100 ms. OBD-II polling waits for `can0`.
+The second controller starts independently. Restarting the dashboard keeps
+correctly configured links up. Both raw CAN sockets
 and the ISO-TP transport used by ISO 15765 diagnostics are built into the kernel.
 
 ## Board pins and transceiver

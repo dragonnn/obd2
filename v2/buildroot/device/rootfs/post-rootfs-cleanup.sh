@@ -17,7 +17,7 @@ rm -f \
 # The dashboard mounts the SD card in the background after launch. The
 # vendor mount-all service also probes legacy NAND partitions, so remove any
 # stale copy left by the SDK post-rootfs stages.
-rm -f "$TARGET_DIR/etc/init.d/S00sdcard"
+rm -f "$TARGET_DIR/etc/init.d/S00sdcard" "$TARGET_DIR/etc/init.d/S14can0"
 find "$TARGET_DIR/etc/init.d" -maxdepth 1 -type f -name '*mountall*.sh' -delete 2>/dev/null || true
 
 # The vendor overlay can replace Buildroot's inittab. Use the same startup
@@ -25,7 +25,7 @@ find "$TARGET_DIR/etc/init.d" -maxdepth 1 -type f -name '*mountall*.sh' -delete 
 install -m 0644 /project/device/rootfs/etc/inittab "$TARGET_DIR/etc/inittab"
 init="$TARGET_DIR/etc/init.d"
 sed -i '1s|^#!/bin/sh$|#!/bin/ash|' "$init/S01syslogd" "$init/S02klogd"
-install -m 0755 /project/device/rootfs/etc/init.d/{S10udev,S99udev-coldplug} "$init/"
+install -m 0755 /project/device/rootfs/etc/init.d/{S00loopback,S10udev,S99udev-coldplug} "$init/"
 
 # Slint draws directly to fb0 and never submits DRM plane commits.
 rm -f "$init/S05async-commit.sh"

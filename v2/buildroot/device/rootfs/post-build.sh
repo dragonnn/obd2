@@ -38,7 +38,6 @@ done
 # Overlay copying does not preserve executable bits for these services.
 chmod 0755 \
     "$TARGET_DIR/etc/init.d/S00loopback" \
-    "$TARGET_DIR/etc/init.d/S14can0" \
     "$TARGET_DIR/etc/init.d/S15obd2-dashboard"
 
 # Root SSH access uses the key shipped in the rootfs overlay. sshd ignores
@@ -112,7 +111,8 @@ fi
     ln -rsf "$BINARIES_DIR/app.img" /sdk/output/firmware/app.img
     # Keep the mountpoint on the read-only rootfs, even on a clean build.
     mkdir -p "$root/mnt/sdcard"
-    rm -f "$root/usr/bin/obd2" "$root/etc/init.d/S00sdcard"
+    # Older incremental builds may still contain the former CAN service.
+    rm -f "$root/usr/bin/obd2" "$root/etc/init.d/S00sdcard" "$root/etc/init.d/S14can0"
     # adbd inherits the USB service's open log for its entire lifetime.
     # Keep that descriptor off the removable card so it can be unmounted.
     sed -i 's|/var/log/usbdevice.log|/run/usbdevice.log|g' \

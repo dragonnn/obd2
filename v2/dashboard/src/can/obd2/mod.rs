@@ -42,6 +42,19 @@ pub async fn start(
     mut obd2_pids_events: mpsc::UnboundedReceiver<Obd2Event>,
 ) {
     loop {
+        #[cfg(feature = "board-kms")]
+        {
+            // The secondary link is optional. Only can0 gates OBD2 polling.
+            if let Err(error) = super::link::ensure_up("can1") {
+                warn!(%error, "Could not start can1");
+            }
+            if let Err(error) = super::link::ensure_up(INTERFACE) {
+                warn!(interface = INTERFACE, %error, "CAN setup failed, retrying");
+                tokio::time::sleep(RECONNECT_DELAY).await;
+                continue;
+            }
+        }
+
         match serve(app_context.clone(), &mut obd2_pids_events).await {
             Ok(()) => debug!(interface = INTERFACE, "OBD2 service stopped"),
             Err(error) => warn!(interface = INTERFACE, %error, "OBD2 service failed"),

@@ -5,7 +5,7 @@ start)
 	[ ! -e /proc/sys/kernel/hotplug ] || printf '\000' > /proc/sys/kernel/hotplug
 	# eudevd binds its event socket and loads the rules before -d returns.
 	/sbin/udevd -d || exit 1
-	# libinput needs udev's input properties. Process these while CAN starts.
+	# Populate libinput properties while the dashboard loads from its slot.
 	# devtmpfs already provides the other nodes used by the dashboard.
 	udevadm trigger --action=add --subsystem-match=input &
 	;;
