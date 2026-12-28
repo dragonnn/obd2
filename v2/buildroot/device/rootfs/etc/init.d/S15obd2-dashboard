@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/ash
 set -eu
 
 DAEMON=/run/obd2/obd2

@@ -51,9 +51,10 @@ def check(project, fw, timestamp=0):
     def extract(fs, path):
         return subprocess.check_output([unpack, "-cat", fs, path])
 
-    script = "etc/init.d/S15obd2-dashboard"
-    require(extract(root, script) == (project / "device/rootfs" / script).read_bytes(),
-            "old dashboard launcher")
+    for script in ("etc/inittab", "etc/init.d/S00loopback", "etc/init.d/S14can0",
+                   "etc/init.d/S15obd2-dashboard"):
+        require(extract(root, script) == (project / "device/rootfs" / script).read_bytes(),
+                f"stale {script}")
     paths = subprocess.check_output(
         [unpack, "-ls", root, "etc/init.d", "mnt/sdcard", "usr/sbin/mkfs.ext4"], text=True
     ).splitlines()

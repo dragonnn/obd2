@@ -1,11 +1,11 @@
-#!/bin/sh
+#!/bin/ash
 
 case "$1" in
     start|restart)
-        /sbin/ip link set lo up
+        /bin/busybox ip link set lo up
         ;;
     stop)
-        /sbin/ip link set lo down
+        /bin/busybox ip link set lo down
         ;;
 esac
 

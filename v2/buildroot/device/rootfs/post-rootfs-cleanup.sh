@@ -20,32 +20,22 @@ rm -f \
 rm -f "$TARGET_DIR/etc/init.d/S00sdcard"
 find "$TARGET_DIR/etc/init.d" -maxdepth 1 -type f -name '*mountall*.sh' -delete 2>/dev/null || true
 
-# Do not run the vendor-wide mount scan during sysinit. It probes legacy NAND
-# mtdblock devices; mount only the pseudo-filesystems needed by this image.
-INITTAB="$TARGET_DIR/etc/inittab"
-if [ -f "$INITTAB" ] && grep -q '^::sysinit:/bin/mount -a$' "$INITTAB"; then
-    awk '
-        $0 == "::sysinit:/bin/mount -a" {
-            print "::sysinit:/bin/mount -t devpts devpts /dev/pts"
-            print "::sysinit:/bin/mount -t tmpfs tmpfs /dev/shm"
-            print "::sysinit:/bin/mount -t sysfs sysfs /sys"
-            print "::sysinit:/bin/mount -t configfs configfs /sys/kernel/config"
-            print "::sysinit:/bin/mount -t debugfs debugfs /sys/kernel/debug"
-            print "::sysinit:/bin/mount -t pstore pstore /sys/fs/pstore"
-            print "::sysinit:/bin/mount -t tmpfs tmpfs /tmp"
-            print "::sysinit:/bin/mount -t tmpfs tmpfs /run"
-            print "::sysinit:/bin/mount -t tmpfs tmpfs /var/log"
-            next
-        }
-        { print }
-    ' "$INITTAB" > "$INITTAB.tmp"
-    mv "$INITTAB.tmp" "$INITTAB"
-fi
+# The vendor overlay can replace Buildroot's inittab. Use the same startup
+# sequence for clean and incremental images, without changing /bin/sh.
+install -m 0644 /project/device/rootfs/etc/inittab "$TARGET_DIR/etc/inittab"
+init="$TARGET_DIR/etc/init.d"
+sed -i '1s|^#!/bin/sh$|#!/bin/ash|' "$init/S01syslogd" "$init/S02klogd" "$init/S10udev"
 
-# Keep the kernel console available for boot and runtime logs, but do not
-# respawn an interactive login prompt on the console device.
-if [ -f "$INITTAB" ]; then
-    sed -i 's#^console::respawn:/sbin/getty -L console 0 vt100 #\#console::respawn:/sbin/getty -L console 0 vt100 #' "$INITTAB"
+# Slint draws directly to fb0 and never submits DRM plane commits.
+rm -f "$init/S05async-commit.sh"
+
+# Avoid the sysctl search and logger pipeline on images with no settings.
+if ! compgen -G "$TARGET_DIR/etc/sysctl.d/*.conf" >/dev/null &&
+   ! compgen -G "$TARGET_DIR/usr/local/lib/sysctl.d/*.conf" >/dev/null &&
+   ! compgen -G "$TARGET_DIR/usr/lib/sysctl.d/*.conf" >/dev/null &&
+   ! compgen -G "$TARGET_DIR/lib/sysctl.d/*.conf" >/dev/null &&
+   [ ! -f "$TARGET_DIR/etc/sysctl.conf" ]; then
+    rm -f "$init/S02sysctl"
 fi
 
 # Wi-Fi/BT modules remain available for the Rust application, but no vendor

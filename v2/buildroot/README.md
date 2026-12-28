@@ -152,6 +152,24 @@ The SDK tree is bind-mounted into the container, so builds persist on the host
 and files are created with the current user's UID/GID. Expect the SDK and build
 outputs to consume substantial disk space.
 
+## Early userspace
+
+BusyBox init uses `device/rootfs/etc/inittab`. The kernel mounts the root
+filesystem and devtmpfs. Init mounts proc, then runs one BusyBox mount
+command restricted to the virtual filesystem types in `/etc/fstab`. Keep
+sysfs ahead of configfs, debugfs and pstore in that file. The SD card and
+app slots have separate mount paths.
+
+The startup scripts through the dashboard use BusyBox ash. Interactive
+shells and the system-wide `/bin/sh` keep their existing configuration.
+The image skips the sysctl service when there are no settings and omits
+the Rockchip DRM plane setup because Slint writes directly to fb0.
+
+To compare early startup across boots, subtract the kernel timestamp of
+`Run /sbin/init` from the first `udevd` message (`starting version`).
+Use the kernel timestamps in `/var/log/messages` if the ring buffer has
+already wrapped. This interval ends before device enumeration.
+
 ## SD card and fish
 
 The board's removable SD partition is formatted as ext4 with the label

@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/ash
 
 BITRATE=500000
 INTERFACES="can0 can1"
