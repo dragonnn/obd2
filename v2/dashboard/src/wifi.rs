@@ -379,18 +379,34 @@ impl WifiStateConnectedActions for WifiStateActionContext<'_> {
     }
 }
 
+fn profile_path(mount: crate::sd::MountResult) -> PathBuf {
+    match mount {
+        Ok(root) => root.join("wifi.json"),
+        Err(_) => "/run/obd2-wifi.json".into(),
+    }
+}
+
 pub async fn start(ctx: AppContext, mut requests: mpsc::UnboundedReceiver<WifiEvent>) {
     if !cfg!(feature = "board-kms") {
         return;
     }
     let mut visible = false;
     loop {
-        let path = PathBuf::from(profiles::PATH);
+        // Load drivers concurrently with the SD probe. A missing file means
+        // "no saved networks", so only read it after the probe finishes.
+        if let Err(error) = board::start_supplicant().await {
+            warn!(%error, "Could not start Wi-Fi");
+            ctx.wifi_updates.send_replace(WifiSnapshot {
+                error: Some("Wi-Fi unavailable"),
+                ..Default::default()
+            });
+            tokio::time::sleep(RETRY).await;
+            continue;
+        }
+        let path = profile_path(ctx.sd.wait_for_mount().await);
         let reason = match Profiles::load(&path) {
             Ok(profiles) => {
-                if let Err(error) = board::start_supplicant().await {
-                    warn!(%error, "Could not start Wi-Fi");
-                } else if let Err(error) = serve(
+                if let Err(error) = serve(
                     board::SOCKET,
                     path,
                     profiles,

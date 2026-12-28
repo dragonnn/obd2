@@ -145,8 +145,14 @@ outputs to consume substantial disk space.
 ## SD card and fish
 
 The board's removable SD partition is formatted as ext4 with the label
-`LYRA_SD`. The firmware mounts it at `/mnt/sdcard` during boot and configures
-fish to keep its mutable files under `/mnt/sdcard/fish`:
+`LYRA_SD`. The dashboard mounts `/dev/mmcblk0p1` at `/mnt/sdcard` in the
+background. The UI starts independently. Wi-Fi loads its profiles after
+the mount attempt finishes. Without a card, logs and Wi-Fi settings use
+RAM until reboot.
+
+On a successful mount, the dashboard binds `/mnt/sdcard/log` over
+`/var/log` and preserves early boot messages. Fish keeps its mutable files
+under `/mnt/sdcard/fish`.
 
 ```text
 /mnt/sdcard/fish/config.fish
@@ -157,7 +163,7 @@ fish to keep its mutable files under `/mnt/sdcard/fish`:
 ```
 
 Fish 3.6.4 is included in the Buildroot image and ADB starts it by default.
-The card must retain the `LYRA_SD` filesystem label for the boot mount hook.
+The dashboard selects the partition by device path. The label is optional.
 
 ## Rockchip multimedia stack
 

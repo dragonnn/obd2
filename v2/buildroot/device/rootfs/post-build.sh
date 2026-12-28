@@ -110,5 +110,7 @@ fi
         "$TARGET_DIR/usr/bin/obd2" "$BINARIES_DIR/app.img"
     mkdir -p /sdk/output/firmware
     ln -rsf "$BINARIES_DIR/app.img" /sdk/output/firmware/app.img
-    rm -f "$root/usr/bin/obd2"
+    # Keep the mountpoint on the read-only rootfs, even on a clean build.
+    mkdir -p "$root/mnt/sdcard"
+    rm -f "$root/usr/bin/obd2" "$root/etc/init.d/S00sdcard"
 )

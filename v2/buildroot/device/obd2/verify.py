@@ -53,6 +53,11 @@ def check(project):
     script = "etc/init.d/S15obd2-dashboard"
     require(extract(root, script) == (project / "device/rootfs" / script).read_bytes(),
             "old dashboard launcher")
+    paths = subprocess.check_output(
+        [unpack, "-ls", root, "etc/init.d", "mnt/sdcard"], text=True
+    ).splitlines()
+    require("squashfs-root/mnt/sdcard" in paths, "missing SD mountpoint")
+    require("squashfs-root/etc/init.d/S00sdcard" not in paths, "stale SD boot service")
     require(extract(root, "usr/sbin/obd2-slot").startswith(b"\x7fELF"), "missing slot helper")
     require(extract(app, "obd2").startswith(b"\x7fELF"), "missing dashboard")
     print("Verified packed firmware, launcher and both dashboard slots.")

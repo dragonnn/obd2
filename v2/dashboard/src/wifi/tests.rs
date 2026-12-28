@@ -4,6 +4,24 @@ use std::os::unix::fs::PermissionsExt;
 use tokio::net::UnixDatagram;
 
 #[test]
+fn profiles_use_the_mount_path_or_fall_back_to_ram() {
+    use crate::sd::MountError;
+    use std::path::Path;
+
+    assert_eq!(
+        profile_path(Ok(Path::new("/mnt/sdcard"))),
+        Path::new("/mnt/sdcard/wifi.json")
+    );
+    for error in [
+        MountError::Missing,
+        MountError::Failed(std::io::Error::other("mount failed").into()),
+        MountError::WorkerStopped,
+    ] {
+        assert_eq!(profile_path(Err(error)), Path::new("/run/obd2-wifi.json"));
+    }
+}
+
+#[test]
 fn profiles_round_trip_without_overwriting_bad_input() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("wifi.json");

@@ -14,9 +14,10 @@ rm -f \
     "$TARGET_DIR/usr/bin/mount-helper" \
     "$TARGET_DIR/usr/bin/disk-helper"
 
-# Mounting is handled by the kernel and the project S00sdcard service. The
+# The dashboard mounts the SD card in the background after launch. The
 # vendor mount-all service also probes legacy NAND partitions, so remove any
 # stale copy left by the SDK post-rootfs stages.
+rm -f "$TARGET_DIR/etc/init.d/S00sdcard"
 find "$TARGET_DIR/etc/init.d" -maxdepth 1 -type f -name '*mountall*.sh' -delete 2>/dev/null || true
 
 # Do not run the vendor-wide mount scan during sysinit. It probes legacy NAND

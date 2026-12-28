@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 use wifi_ctrl::sta::Psk;
 
-pub const PATH: &str = "/mnt/sdcard/wifi.json";
-
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profiles {

@@ -378,6 +378,24 @@ fn stronger_lte_signals_light_more_bars() {
     assert_eq!(readings.map(signal_strength), [0, 1, 2, 3, 4, 5]);
 }
 
+pub fn bind_sd_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
+    use crate::{SdState, Storage, sd::MountError};
+
+    let weak = ui.as_weak();
+    let sd = ctx.sd.clone();
+    slint::spawn_local(async move {
+        let state = match sd.wait_for_mount().await {
+            Ok(_) => SdState::Mounted,
+            Err(MountError::Missing) => SdState::Missing,
+            Err(_) => SdState::Failed,
+        };
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<Storage>().set_state(state);
+        }
+    })
+    .expect("spawn on the Slint event loop")
+}
+
 pub fn bind_radio_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
     let weak = ui.as_weak();
     let mut tx = ctx.radio_tx.subscribe();

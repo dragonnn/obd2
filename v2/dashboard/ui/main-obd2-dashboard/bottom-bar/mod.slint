@@ -1,9 +1,16 @@
 import { PidAvailable } from "../availability.slint";
+import { IconDisplay, LabIconSet } from "../../icons.slint";
 import { Wifi, WifiIcon } from "../../wifi.slint";
 import { AuxBattery } from "aux-battery.slint";
 import { GpsStatus } from "gps.slint";
 import { LteStatus, ModemBattery } from "lte.slint";
 import { AcStatus, HumidityStatus } from "ac.slint";
+
+export enum SdState { mounting, mounted, missing, failed }
+
+export global Storage {
+    in property <SdState> state: SdState.mounting;
+}
 
 export component BottomBar inherits Rectangle {
     in property <float> auxiliary-voltage: 14.2;
@@ -39,8 +46,16 @@ export component BottomBar inherits Rectangle {
     // Leave the center of the strip clear for status messages.
     HorizontalLayout {
         x: parent.width - self.width; y: 9px;
-        width: 184px; height: 40px;
+        width: 232px; height: 40px;
         spacing: root.indicator-spacing;
+        IconDisplay {
+            size: 32px;
+            y: 4px;
+            icon: LabIconSet.CardSd;
+            stroke: Storage.state == SdState.mounted ? #ccd6d0
+                : Storage.state == SdState.mounting ? #e8b834
+                : Storage.state == SdState.failed ? #ff524d : #3d4943;
+        }
         WifiIcon {
             size: 32px;
             y: 4px;

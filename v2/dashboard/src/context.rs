@@ -5,6 +5,7 @@ use tokio::sync::{Mutex, broadcast, mpsc, watch};
 use types::{Pid, PidError, PidKind, RxFrame};
 
 use crate::can::obd2::{Obd2Event, Obd2PidSets};
+use crate::sd::{MountWorker, SdCard};
 use crate::wifi::{WifiEvent, WifiSnapshot};
 
 const OBD2_PID_UPDATE_QUEUE: usize = 32;
@@ -19,6 +20,7 @@ pub struct ModemBattery {
 
 #[derive(Clone)]
 pub struct AppContext {
+    pub sd: SdCard,
     pub wifi_events: mpsc::UnboundedSender<WifiEvent>,
     pub wifi_updates: watch::Sender<WifiSnapshot>,
     pub obd2_pids: Arc<DashSet<Pid>>,
@@ -37,6 +39,7 @@ pub struct AppContext {
 }
 
 pub struct AppContextHandles {
+    pub sd_worker: MountWorker,
     pub wifi_events: mpsc::UnboundedReceiver<WifiEvent>,
     pub obd2_pids_events: mpsc::UnboundedReceiver<Obd2Event>,
 }
@@ -51,13 +54,16 @@ impl AppContext {
 
         let (wifi_events, wifi_rx) = mpsc::unbounded_channel();
         let (wifi_updates, _) = watch::channel(WifiSnapshot::default());
+        let (sd, sd_worker) = SdCard::new();
         let handles = AppContextHandles {
+            sd_worker,
             wifi_events: wifi_rx,
             obd2_pids_events: obd2_pids_events_rx,
         };
 
         (
             Self {
+                sd,
                 wifi_events,
                 wifi_updates,
                 obd2_pids: Arc::new(DashSet::new()),

@@ -16,6 +16,7 @@ mod logging;
 mod prelude;
 mod rpc;
 mod runtime;
+mod sd;
 mod ui;
 mod wifi;
 
@@ -74,6 +75,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let _log_feed = ui::bind_logs_to_ui(&logs, &ui);
     let _ui_feed = ui::bind_obd2_to_ui(app_context.clone(), &ui);
     let _wifi_feed = ui::bind_wifi_to_ui(&app_context, &ui);
+    let _sd_feed = ui::bind_sd_to_ui(&app_context, &ui);
     let _radio_feed = ui::bind_radio_to_ui(&app_context, &ui);
 
     ui.run()?;

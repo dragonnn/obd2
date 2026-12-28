@@ -21,6 +21,7 @@ pub fn start(
 ) -> Result<Runtime, Box<dyn Error>> {
     let runtime = Builder::new_multi_thread().enable_all().build()?;
 
+    runtime.spawn_blocking(move || handles.sd_worker.run());
     runtime.spawn(async move {
         tokio::spawn(rpc::start(app_context.clone()));
         tokio::spawn(obd2::start(app_context.clone(), handles.obd2_pids_events));

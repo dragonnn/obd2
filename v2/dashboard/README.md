@@ -69,6 +69,15 @@ rustc --edition 2024 --test src/touch_state.rs -o /tmp/touch-state-test
 /tmp/touch-state-test
 ```
 
+## Lyra SD card
+
+On the board, the dashboard mounts the ext4 partition /dev/mmcblk0p1 at
+/mnt/sdcard on a background thread. The SD icon immediately left of Wi-Fi
+is amber while probing, white when mounted, dim when absent and red on
+mount failure. The probe waits up to five seconds for the device. Restart
+the dashboard after inserting a card later. The mounts survive app restarts.
+The desktop build leaves storage alone.
+
 ## Lyra Wi-Fi
 
 The `board-kms` build manages `wlan0` over the wpa_supplicant control socket
@@ -82,7 +91,9 @@ available to manage when out of range. The connected network's detail
 panel shows the current DHCP address. Use that address for SSH deployments
 or reserve a stable lease on the router.
 
-The dashboard reads `/mnt/sdcard/wifi.json` at startup. A missing file starts
+The dashboard reads `/mnt/sdcard/wifi.json` after the mount succeeds. If the
+card is missing or fails to mount, manual connections use a temporary
+`/run/obd2-wifi.json` that is lost on reboot. A missing file starts
 with an empty list. Connecting successfully to a new network creates the
 file. To preconfigure the board, use this format with your own values.
 
