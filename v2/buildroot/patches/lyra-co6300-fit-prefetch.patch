@@ -1,0 +1,219 @@
+Subject: [PATCH] rockchip: read the Lyra boot FIT during CO6300 panel waits
+
+--- u-boot/arch/arm/include/asm/arch-rockchip/fit.h
++++ u-boot/arch/arm/include/asm/arch-rockchip/fit.h
+@@ -12 +12,15 @@
++#if defined(CONFIG_ROCKCHIP_RK3506) && defined(CONFIG_ROCKCHIP_FIT_IMAGE) && \
++    defined(CONFIG_ROCKCHIP_RESOURCE_IMAGE) && !defined(CONFIG_SPL_BUILD)
++#define LYRA_FIT_PREFETCH
++void fit_panel_wait(unsigned int ms, unsigned int phase);
++
++/* Big-endian /chosen/lyra,boot-profile cells. Times are in microseconds. */
++struct lyra_boot_times {
++	fdt32_t logo_start, logo_end;
++	fdt32_t wait[3];
++	fdt32_t fit_start, fit_end, bytes;
++};
++extern struct lyra_boot_times lyra_times;
++#endif
++
+ ulong fit_image_get_bootables_size(const void *fit);
+--- u-boot/arch/arm/mach-rockchip/fit.c
++++ u-boot/arch/arm/mach-rockchip/fit.c
+@@ -395 +395,109 @@
++#ifdef LYRA_FIT_PREFETCH
++/*
++ * Seed the read from the same FIT used for the logo. Allocate only when
++ * the CO6300 actually starts up. Read straight into boot_fit's buffer.
++ */
++static struct {
++	struct blk_desc *dev;
++	lbaint_t start;
++	ulong blocks, done;
++	void *buf;
++} pending;
++
++static void fit_prefetch_prepare(struct blk_desc *dev, disk_partition_t *part,
++				 const void *fit)
++{
++	ulong bytes, blocks;
++	int mode;
++
++	if (dev->if_type != IF_TYPE_MTD || dev->devnum != BLK_MTD_SPI_NAND ||
++	    dev->blksz != 512 || pending.dev)
++		return;
++	mode = rockchip_get_boot_mode();
++	if (mode != BOOT_MODE_NORMAL && mode != BOOT_MODE_UNDEFINE)
++		return;
++
++	bytes = fit_image_get_bootables_size(fit);
++	if (!bytes || bytes > SZ_16M)
++		return;
++	blocks = DIV_ROUND_UP(bytes, dev->blksz);
++	if (blocks > part->size)
++		return;
++
++	pending.dev = dev;
++	pending.start = part->start;
++	pending.blocks = blocks;
++}
++
++static void fit_prefetch_discard(void)
++{
++	if (pending.buf)
++		sysmem_free((phys_addr_t)pending.buf);
++	memset(&pending, 0, sizeof(pending));
++}
++
++struct lyra_boot_times lyra_times;
++
++void fit_panel_wait(unsigned int ms, unsigned int phase)
++{
++	struct blk_desc *dev = pending.dev;
++	ulong start = timer_get_us();
++	ulong budget = ms * 1000UL + 1;
++	ulong elapsed, count;
++
++	if (dev && !pending.buf) {
++		pending.buf = sysmem_alloc(MEM_FIT, pending.blocks * dev->blksz);
++		if (!pending.buf)
++			fit_prefetch_discard();
++	}
++
++	/* Stop starting 64 KiB reads in the last 4 ms of a panel wait. */
++	while (pending.done < pending.blocks &&
++	       timer_get_us() - start + 4000 < budget) {
++		count = min(pending.blocks - pending.done, SZ_64K / dev->blksz);
++		if (blk_dread(dev, pending.start + pending.done, count,
++			      pending.buf + pending.done * dev->blksz) != count) {
++			fit_prefetch_discard();
++			break;
++		}
++		pending.done += count;
++	}
++
++	elapsed = timer_get_us() - start;
++	if (elapsed < budget)
++		udelay(budget - elapsed);
++	if (phase < ARRAY_SIZE(lyra_times.wait))
++		lyra_times.wait[phase] = cpu_to_fdt32(timer_get_us() - start);
++}
++
++/* Recheck the storage target and freshly read FIT header at boot_fit. */
++static void *fit_prefetch_take(struct blk_desc *dev, disk_partition_t *part,
++			       ulong blocks, const void *header)
++{
++	void *buf = pending.buf;
++	ulong left;
++	ulong bytes = pending.done * dev->blksz;
++
++	if (!pending.done || pending.dev != dev || pending.start != part->start ||
++	    pending.blocks != blocks || blocks > part->size ||
++	    bytes < fdt_totalsize(header) ||
++	    memcmp(buf, header, fdt_totalsize(header)))
++		goto fallback;
++
++	left = blocks - pending.done;
++	if (left && blk_dread(dev, part->start + pending.done, left,
++			      buf + bytes) != left)
++		goto fallback;
++
++	lyra_times.bytes = cpu_to_fdt32(bytes);
++	lyra_times.fit_end = cpu_to_fdt32(timer_get_us());
++	memset(&pending, 0, sizeof(pending));
++	return buf;
++
++fallback:
++	fit_prefetch_discard();
++	return NULL;
++}
++#endif
++
+ void *fit_image_load_bootables(ulong *size)
+@@ -400 +508,6 @@
+-	void *fit;
++	void *fit;
++#ifdef LYRA_FIT_PREFETCH
++	void *prefetched;
++
++	lyra_times.fit_start = cpu_to_fdt32(timer_get_us());
++#endif
+@@ -418 +531,7 @@
+-	blk_num = DIV_ROUND_UP(*size, dev_desc->blksz);
++	blk_num = DIV_ROUND_UP(*size, dev_desc->blksz);
++#ifdef LYRA_FIT_PREFETCH
++	prefetched = fit_prefetch_take(dev_desc, &part, blk_num, fit);
++	free(fit);
++	if (prefetched)
++		return prefetched;
++#endif
+@@ -474 +593,4 @@
+-	fit_msg(fit);
++#ifdef LYRA_FIT_PREFETCH
++	fit_prefetch_prepare(dev_desc, &part, fit);
++#endif
++	fit_msg(fit);
+--- u-boot/arch/arm/mach-rockchip/board.c
++++ u-boot/arch/arm/mach-rockchip/board.c
+@@ -37,2 +37,5 @@
+ #include <asm/io.h>
++#ifdef CONFIG_ROCKCHIP_RK3506
++#include <asm/arch/fit.h>
++#endif
+ #include <asm/gpio.h>
+@@ -481 +484,7 @@
+-		rockchip_show_logo();
++#ifdef LYRA_FIT_PREFETCH
++		lyra_times.logo_start = cpu_to_fdt32(timer_get_us());
++#endif
++		rockchip_show_logo();
++#ifdef LYRA_FIT_PREFETCH
++		lyra_times.logo_end = cpu_to_fdt32(timer_get_us());
++#endif
+@@ -643 +652,6 @@
+-	rockchip_display_fixup(blob);
++	rockchip_display_fixup(blob);
++#ifdef LYRA_FIT_PREFETCH
++	if (lyra_times.wait[0] && !fdt_increase_size(blob, 0x80))
++		do_fixup_by_path(blob, "/chosen", "lyra,boot-profile",
++				 &lyra_times, sizeof(lyra_times), 1);
++#endif
+--- u-boot/drivers/video/drm/rockchip_panel.c
++++ u-boot/drivers/video/drm/rockchip_panel.c
+@@ -16,2 +16,5 @@
+ #include <asm/gpio.h>
++#ifdef CONFIG_ROCKCHIP_RK3506
++#include <asm/arch/fit.h>
++#endif
+ #include <dm/device.h>
+@@ -238 +241,16 @@
++enum panel_wait_phase { PANEL_RESET, PANEL_INIT, PANEL_SLEEP_OUT };
++
++static void panel_wait(struct udevice *dev, unsigned int ms, enum panel_wait_phase phase)
++{
++	if (!ms)
++		return;
++#ifdef LYRA_FIT_PREFETCH
++	if (dev && device_is_compatible(dev, "boe,co6300")) {
++		fit_panel_wait(ms, phase);
++		return;
++	}
++#endif
++	mdelay(ms);
++}
++
+ static int rockchip_panel_send_dsi_cmds(struct mipi_dsi_device *dsi,
+@@ -288 +306,4 @@
+-		if (header->delay_ms)
++		if (header->delay_ms && header->data_type == MIPI_DSI_DCS_SHORT_WRITE &&
++		    header->payload_length == 1 && desc->payload[0] == 0x11)
++			panel_wait(dsi->dev, header->delay_ms, PANEL_SLEEP_OUT);
++		else if (header->delay_ms)
+@@ -317,2 +338 @@
+-	if (plat->delay.reset)
+-		mdelay(plat->delay.reset);
++	panel_wait(panel->dev, plat->delay.reset, PANEL_RESET);
+@@ -323,2 +343 @@
+-	if (plat->delay.init)
+-		mdelay(plat->delay.init);
++	panel_wait(panel->dev, plat->delay.init, PANEL_INIT);
