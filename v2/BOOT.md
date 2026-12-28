@@ -4,33 +4,34 @@ Measured 28 December 2026 on the RK3506B with SPI NAND, CO6300 AMOLED and the
 dashboard from `6b37ba8`. The usual boot path runs U-Boot, Linux 6.1.99,
 BusyBox init and the Slint dashboard directly from an A/B SquashFS slot.
 
-**Removing the unused boot bitmap brought the first Linux message forward
-by 37.4 ms.** The instrumented dashboard copied its first frame at **2.815 s**
-on the new image. The next U-Boot experiment should overlap kernel reads
-with the CO6300 panel's **230 ms** of programmed waits. On Linux, investigate
-the **629 ms** between starting `/sbin/init` and opening the app slot.
+**Reading the kernel during panel startup brought Linux forward by
+218.3 ms.** The instrumented dashboard copied its first frame at **2.627 s**,
+187 ms earlier than the single-logo baseline. U-Boot kept all 230 ms of
+panel waits. The next large interval to investigate is the **611 ms**
+between starting `/sbin/init` and opening the app slot.
 
 ## Production timeline
 
 Times are seconds on the board's 24 MHz ARM counter. Each column gives the
-median of three software reboots (kernel builds #165 and #166). The first
-Linux timestamp includes the earlier loader stages and kernel decompression.
+median of three software reboots. The original image used kernel #165.
+Both single-logo tests used #166 and the same production app in slot A.
+The first Linux timestamp includes the earlier loader stages and kernel decompression.
 It cannot isolate U-Boot, DDR training or the time from applying power.
 
-| Milestone | Before | Single logo |
-| --- | ---: | ---: |
-| First Linux message | 0.990 | 0.953 |
-| Kernel RNG ready | 1.220 | 1.183 |
-| Linux adopts the panel | 1.316 | 1.278 |
-| Framebuffer registered | 1.404 | 1.366 |
-| Root SquashFS mounted | 1.424 | 1.386 |
-| Linux starts /sbin/init | 1.431 | 1.394 |
-| Touchscreen IRQ enabled | 1.505 | 1.471 |
-| First udevd message | 1.848 | 1.810 |
-| Active app slot opened | 2.052 | 2.023 |
-| UART DMA channels acquired | 2.383 | 2.349 |
-| SD filesystem mounted | 2.995 | 2.919 |
-| Wi-Fi module loading (cfg80211) | 3.053 | 2.999 |
+| Milestone | Before | Single logo | Kernel prefetch |
+| --- | ---: | ---: | ---: |
+| First Linux message | 0.990 | 0.953 | 0.735 |
+| Kernel RNG ready | 1.220 | 1.183 | 0.961 |
+| Linux adopts the panel | 1.316 | 1.278 | 1.057 |
+| Framebuffer registered | 1.404 | 1.366 | 1.132 |
+| Root SquashFS mounted | 1.424 | 1.386 | 1.152 |
+| Linux starts /sbin/init | 1.431 | 1.394 | 1.160 |
+| Touchscreen IRQ enabled | 1.505 | 1.471 | 1.248 |
+| First udevd message | 1.848 | 1.810 | 1.577 |
+| Active app slot opened | 2.052 | 2.023 | 1.770 |
+| UART DMA channels acquired | 2.383 | 2.349 | 2.112 |
+| SD filesystem mounted | 2.995 | 2.919 | 2.690 |
+| Wi-Fi module loading (cfg80211) | 3.053 | 2.999 | 2.766 |
 
 ### First dashboard frame
 
@@ -38,17 +39,21 @@ The same instrumented dashboard ran three times per image with 500 ms
 SD and Wi-Fi delays. It logged immediately after Slint's first framebuffer
 copy. The production dashboard omits this marker.
 
-| Measurement | Before | Single logo |
-| --- | ---: | ---: |
-| First frame, median | 2.870 s | **2.815 s** |
-| First frame, range | 2.862–2.895 s | 2.809–2.876 s |
-| App slot open to first frame, median | 840 ms | 816 ms |
+| Measurement | Before | Single logo | Kernel prefetch |
+| --- | ---: | ---: | ---: |
+| First frame, median | 2.870 s | 2.815 s | **2.627 s** |
+| First frame, range | 2.862–2.895 s | 2.809–2.876 s | 2.601–2.651 s |
+| App slot open to first frame, median | 840 ms | 816 ms | 849 ms |
 
-The frame median improved by 56 ms, but the ranges overlap and the active
-slot differed (A before, B after). The first Linux message gives a clearer
-measure of the packaging change. It ranged from 989.9 to 990.6 ms before
-and 952.9 to 953.3 ms after. Median time from that line to init stayed
-near 441 ms.
+The single-logo and prefetch runs used the same instrumented executable
+in slot B. The first Linux message moved from 952.9–953.3 ms to
+733.1–734.9 ms. That is the clearest measurement of U-Boot's contribution.
+The dashboard took 33 ms longer from slot open to frame in this small
+sample, so the end-to-end gain was smaller.
+
+Removing the second bitmap had already saved 37.4 ms at the first Linux
+message. The original profiling runs used slot A and the first-frame
+ranges overlap for that earlier change.
 
 One additional boot with the old image logged Linux at 1.165 s and the
 app slot at 2.203 s. The extra 175 ms was already present at the first
@@ -84,28 +89,60 @@ To reproduce the packaging change, run `./lyra-build kernel` followed by
 `./lyra-build firmware` from `buildroot/`. The resource lives in the boot
 image. An app-only update leaves it unchanged.
 
-## What to try next
-
-### 1. Overlap panel startup with NAND reads
+## U-Boot reads the kernel during panel startup
 
 The [CO6300 device tree](buildroot/kernel/arch/arm/boot/dts/rk3506-luckfox-lyra-co6300.dtsi)
-and U-Boot's `drivers/video/drm/rockchip_panel.c` specify three synchronous
-waits. Reset is held for 50 ms, the controller gets 120 ms after reset
-release, and DCS Sleep Out (`0x11`) is followed by 60 ms before Display On.
-The driver uses `mdelay()` in each case.
+keeps the original timings. The [U-Boot patch](buildroot/patches/lyra-co6300-fit-prefetch.patch)
+uses each wait to read 64 KiB chunks from SPI NAND directly into the FIT
+buffer. U-Boot stops starting reads in the last 4 ms of each wait and
+delays for any remaining time. A slow transfer can extend a wait.
 
-Currently `board_late_init()` shows the logo before `boot_fit` reads the
-kernel. First measure panel reset, logo decode and rotation, FIT reads and
-kernel handoff using counter timestamps passed to Linux through `/chosen`.
-This keeps UART available for RPC. The current build disables console
-output and bootstage logging, and the board had no U-Boot trace in pstore.
+| Panel phase | Minimum | Measured on all three production reboots |
+| --- | ---: | ---: |
+| Reset asserted | 50 ms | 50.001 ms |
+| Reset released to initialization | 120 ms | 120.002 ms |
+| Sleep Out to Display On | 60 ms | 60.002 ms |
 
-Start by reading part of the kernel during the 120 ms settling interval.
-Keep the reset and DCS minimum times, reuse the bytes in the normal FIT
-path, and retain image checks and USB loader recovery. Measure time to
-both the logo and the dashboard. The 230 ms is a ceiling on the waits
-available for overlap. Simply moving panel initialization to Linux would
-move those waits and lose the early logo.
+U-Boot read all **4,654,080 bytes** needed by `boot_fit` during these waits
+on every run. The separate logo resource had already been read. The loader
+rechecks the device, partition start, length and fresh FIT header before
+using the buffer. It reads any remainder normally. A failed transfer,
+allocation failure or mismatch falls back to the original load path.
+The existing FIT checks still run. Loader and recovery modes skip prefetch.
+
+| U-Boot measurement | Median |
+| --- | ---: |
+| Enter `rockchip_show_logo()` | 266.1 ms |
+| Return from `rockchip_show_logo()` | 529.1 ms |
+| Time inside logo function, including waits | 263.0 ms |
+| Load bootable FIT data after the logo | 0.438 ms |
+| End of data load to first Linux message | 200.3 ms |
+
+The last interval includes subsequent FIT processing, handoff, kernel
+decompression and early Linux startup. The logo timestamp measures
+software completion. Measuring when pixels light up requires an external
+observation. The original loader, boot image, root filesystem and app
+payloads were byte-identical across the two single-logo measurements.
+
+Build with `./lyra-build uboot` and then `./lyra-build firmware`.
+To read the eight big-endian cells over SSH from the host, run
+
+```sh
+ssh root@192.168.90.115 'cat /sys/firmware/devicetree/base/chosen/lyra,boot-profile' |
+    python3 -c 'import struct, sys; print(struct.unpack(">8I", sys.stdin.buffer.read()))'
+```
+
+The cells give logo start and end, the three wait durations in table
+order, FIT load start and successful reuse time, then bytes reused.
+All times are in microseconds. The last two cells are zero on fallback.
+
+## What to try next
+
+### 1. Profile the remaining U-Boot work
+
+Split the 200 ms after the FIT read into image checks, relocation,
+device tree fixups, kernel entry and decompression. The logo function
+has about 33 ms of work outside the panel waits.
 
 A smaller independent test is to rotate the 928 × 260 bitmap at build time.
 U-Boot currently rotates the decoded image by 90° in a per-pixel loop.
@@ -113,16 +150,16 @@ Check orientation, stride and the Linux handoff before adopting it.
 
 ### 2. Reduce early userspace reads
 
-The first udevd log arrives **420 ms** after Linux starts init. Time the
+The first udevd log arrives **418 ms** after Linux starts init. Time the
 BusyBox mounts, console output, logging services and daemon startup within
-that interval. The next **204 ms** until the slot opens include the rest
+that interval. The next **193 ms** until the slot opens include the rest
 of daemon startup, [input discovery](buildroot/device/rootfs/etc/init.d/S10udev),
 [CAN setup](buildroot/device/rootfs/etc/init.d/S14can0) and the launcher.
 There is no global udev settle left to remove.
 
 The root filesystem uses 128 KiB LZ4 blocks and 128 KiB read-ahead. In the
-three single-logo profiling boots, root partition reads reached 7.06 MiB by
-Rust `main()` and 10.22 MiB by the first frame, compared with 4.36 MiB from
+three prefetch profiling boots, root partition reads reached 7.11 MiB by
+Rust `main()` and 10.31 MiB by the first frame, compared with 4.36 MiB from
 the app slot by that frame. These counters include other running services.
 
 Record `/sys/block/mtdblock2/stat` at each boundary.
@@ -134,9 +171,9 @@ Keep input properties ready for libinput and both CAN interfaces up.
 
 ### 3. Profile the remaining dashboard and kernel work
 
-- **Dashboard.** Median intervals were 225 ms from slot open to Rust
-  `main()`, 271 ms from there through platform setup, 128 ms to create
-  the window and read brightness, then 193 ms to the first frame.
+- **Dashboard.** Median intervals were 232 ms from slot open to Rust
+  `main()`, 270 ms from there through platform setup, 137 ms to create
+  the window and read brightness, then 209 ms to the first frame.
   Split the platform interval around Inter font loading, font
   registration and libinput setup. The final interval also includes
   callback setup and event-loop startup.
@@ -145,7 +182,7 @@ Keep input properties ready for libinput and both CAN interfaces up.
   filesystem initializers and `jent_mod_init` in between. The latter runs
   a synchronous jitter entropy startup check. Profile the initcalls with
   `initcall_debug` before assigning the delay to any one of them. Root
-  mounting happens later and takes only 6.5 ms.
+  mounting happens later and takes only 6.3 ms.
 - **Display.** Panel handoff to framebuffer registration takes 73–88 ms.
   The last 28 ms follow the console switch log.
   Test deferred framebuffer console takeover while keeping `/dev/fb0`
@@ -185,5 +222,5 @@ sdk/kernel/scripts/resource_tool --unpack --print --image=sdk/kernel/resource.im
 
 Check the panel status in `/sys/firmware/devicetree/base/display-subsystem/route/route-dsi/logo,uboot-status`.
 The three big-endian cells should report success, enabled output and the
-panel power mode. The board reported `0, 1, 0x9c` on all six production runs,
+panel power mode. The board reported `0, 1, 0x9c` on all nine production runs,
 and Linux logged `Taking over U-Boot display`.
