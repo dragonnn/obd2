@@ -6,7 +6,7 @@ mod touch;
 
 #[cfg(feature = "board-kms")]
 pub fn install_platform() -> Result<(), Box<dyn std::error::Error>> {
-    use slint::fontique_012::{fontique, set_shared_collection};
+    use slint::fontique_012::set_shared_collection;
 
     // Supply fonts before touch::install selects the backend. This skips
     // Fontconfig's XML scan while keeping Slint's IBM Plex Mono imports.

@@ -14,6 +14,15 @@ python3 "$pack" --factory obd2 factory >/dev/null
 # Exercise at least two eraseblocks, including a partial final one.
 dd if=/dev/urandom of=obd2 bs=1024 count=181 status=none
 python3 "$pack" obd2 app.sqfs >/dev/null
+# Keep the launcher's read-ahead tuning paired with the tested SquashFS
+# block size, both for factory flashes and app-only updates.
+python3 - <<'PY'
+import struct
+for image in ("factory", "app.sqfs"):
+    with open(image, "rb") as f:
+        magic, block_size, compression = struct.unpack("<4s8xI4xH", f.read(22))
+    assert (magic, block_size, compression) == (b"hsqs", 65536, 5), image
+PY
 digest=$(sha256sum app.sqfs | cut -c1-64)
 cp factory A
 cp factory B

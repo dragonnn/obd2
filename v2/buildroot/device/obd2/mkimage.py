@@ -26,7 +26,7 @@ def build(binary, output, factory):
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         image = Path(tmp) / "app.sqfs"
         subprocess.run(["mksquashfs", binary, image, "-comp", "lz4", "-Xhc",
-                        "-b", "128K", "-noappend", "-no-progress", "-all-root",
+                        "-b", "64K", "-noappend", "-no-progress", "-all-root",
                         "-all-time", "0", "-mkfs-time", "0"],
                        env={k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"},
                        check=True)

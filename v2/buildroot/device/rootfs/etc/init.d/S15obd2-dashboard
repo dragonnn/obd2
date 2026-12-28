@@ -34,6 +34,13 @@ stop() {
 start() {
 	if running; then return; fi
 	if [ -x "$DAEMON" ]; then stop; fi
+	# SquashFS already fills a 64 KiB block on a fault. Limit extra reads
+	# around sparse executable pages on the two app partitions only.
+	for queue in /sys/block/mtdblock[34]/queue/read_ahead_kb; do
+		if [ -w "$queue" ]; then
+			echo 8 > "$queue" || echo "Cannot tune $queue" >&2
+		fi
+	done
 	"$SLOT" mount
 	SLINT_BACKEND=linuxkms-software \
 	SLINT_BACKEND_LINUXFB=1 \

@@ -71,7 +71,7 @@ For subsequent dashboard changes, run **one** of these commands
 ```
 
 Both commands cross-compile the application and package `sdk/obd2.sqfs` as
-LZ4-HC SquashFS with 128 KiB blocks. They upload to RAM under `/tmp`. The
+LZ4-HC SquashFS with 64 KiB blocks. They upload to RAM under `/tmp`. The
 device checks SHA-256, clears the inactive slot's generation record, programs
 the required NAND eraseblocks and compares every byte on readback. Once a
 test mount succeeds, it writes the next generation record and restarts the
@@ -96,8 +96,17 @@ marks the start of deployment. Zero means no deployment time was recorded.
 The dashboard's Storage page uses the slot actually mounted at `/run/obd2`,
 which can differ from the highest generation after a fallback.
 
-Startup reads one page
-per slot, checks record CRCs and mounts the highest generation at
+The board build uses the dashboard's release settings for link-time
+optimization and code generation. This takes longer to link but reduces
+the code fetched from NAND. The application registers its fonts directly.
+Fontique loads Fontconfig only if system font discovery is requested.
+
+The launcher limits kernel read-ahead to 8 KiB on the two app partitions.
+SquashFS already brings a whole compressed block into the page cache on
+a fault. This avoids fetching many adjacent blocks when execution jumps
+between functions. Root filesystem and SD card read-ahead are unchanged.
+
+Startup reads one page per slot, checks record CRCs and mounts the highest generation at
 `/run/obd2`. Ties select A. If that mount or executable check fails, the
 launcher tries the other valid slot. It does not hash the entire image at
 boot or detect crashes after launch. A required bad block stops an update
