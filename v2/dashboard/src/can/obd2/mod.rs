@@ -67,7 +67,7 @@ async fn serve(
     app_context: AppContext,
     obd2_pids_events: &mut mpsc::UnboundedReceiver<Obd2Event>,
 ) -> Result<(), Box<dyn Error>> {
-    let socket = CanSocket::open(INTERFACE)?;
+    let socket = super::open_socket(INTERFACE)?;
 
     // Error frames are not delivered unless the socket asks for them, and they
     // are what report bus-off and the error counters.
