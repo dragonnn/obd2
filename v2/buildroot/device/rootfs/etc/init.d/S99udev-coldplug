@@ -1,0 +1,17 @@
+#!/bin/ash
+
+# Replay the remaining boot events after the dashboard and USB service
+# have started. S10udev already queued input, and synthesizing a UDC add
+# here would request another USB gadget setup. Live hotplug is unchanged.
+case "$1" in
+start)
+	udevadm trigger --type=subsystems --action=add
+	udevadm trigger --type=devices --action=add \
+		--subsystem-nomatch=input --subsystem-nomatch=udc
+	;;
+stop) ;;
+*)
+	echo "Usage: $0 {start|stop}" >&2
+	exit 1
+	;;
+esac

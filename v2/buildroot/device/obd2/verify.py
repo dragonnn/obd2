@@ -51,8 +51,9 @@ def check(project, fw, timestamp=0):
     def extract(fs, path):
         return subprocess.check_output([unpack, "-cat", fs, path])
 
-    for script in ("etc/inittab", "etc/init.d/S00loopback", "etc/init.d/S14can0",
-                   "etc/init.d/S15obd2-dashboard"):
+    for script in ("etc/inittab", "etc/init.d/S00loopback", "etc/init.d/S10udev",
+                   "etc/init.d/S14can0", "etc/init.d/S15obd2-dashboard",
+                   "etc/init.d/S99udev-coldplug"):
         require(extract(root, script) == (project / "device/rootfs" / script).read_bytes(),
                 f"stale {script}")
     paths = subprocess.check_output(

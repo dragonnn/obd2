@@ -24,7 +24,8 @@ find "$TARGET_DIR/etc/init.d" -maxdepth 1 -type f -name '*mountall*.sh' -delete 
 # sequence for clean and incremental images, without changing /bin/sh.
 install -m 0644 /project/device/rootfs/etc/inittab "$TARGET_DIR/etc/inittab"
 init="$TARGET_DIR/etc/init.d"
-sed -i '1s|^#!/bin/sh$|#!/bin/ash|' "$init/S01syslogd" "$init/S02klogd" "$init/S10udev"
+sed -i '1s|^#!/bin/sh$|#!/bin/ash|' "$init/S01syslogd" "$init/S02klogd"
+install -m 0755 /project/device/rootfs/etc/init.d/{S10udev,S99udev-coldplug} "$init/"
 
 # Slint draws directly to fb0 and never submits DRM plane commits.
 rm -f "$init/S05async-commit.sh"

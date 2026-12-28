@@ -1,0 +1,20 @@
+#!/bin/ash
+
+case "$1" in
+start)
+	[ ! -e /proc/sys/kernel/hotplug ] || printf '\000' > /proc/sys/kernel/hotplug
+	# eudevd binds its event socket and loads the rules before -d returns.
+	/sbin/udevd -d || exit 1
+	# libinput needs udev's input properties. Process these while CAN starts.
+	# devtmpfs already provides the other nodes used by the dashboard.
+	udevadm trigger --action=add --subsystem-match=input &
+	;;
+stop)
+	udevadm control --stop-exec-queue
+	killall udevd
+	;;
+*)
+	echo "Usage: $0 {start|stop}" >&2
+	exit 1
+	;;
+esac

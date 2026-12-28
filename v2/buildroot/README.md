@@ -165,6 +165,17 @@ shells and the system-wide `/bin/sh` keep their existing configuration.
 The image skips the sysctl service when there are no settings and omits
 the Rockchip DRM plane setup because Slint writes directly to fb0.
 
+`S10udev` starts eudevd and triggers input devices in parallel with CAN
+setup. Slint uses libinput and needs udev's input properties. The launcher
+and dashboard open the kernel's device nodes directly, so they can start
+without waiting for a full udev scan. Services that need persistent links
+such as `/dev/block/by-name` must wait for those links individually.
+
+`S99udev-coldplug` triggers the remaining boot events after the dashboard,
+SSH and USB startup scripts. It skips input and the USB device controller
+because `S50usbdevice.sh` already starts the gadget. Hotplug events go to
+eudevd throughout startup.
+
 To compare early startup across boots, subtract the kernel timestamp of
 `Run /sbin/init` from the first `udevd` message (`starting version`).
 Use the kernel timestamps in `/var/log/messages` if the ring buffer has
