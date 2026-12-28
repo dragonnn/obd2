@@ -25,6 +25,11 @@ pub fn start(
     runtime.spawn(async move {
         tokio::spawn(rpc::start(app_context.clone()));
         tokio::spawn(obd2::start(app_context.clone(), handles.obd2_pids_events));
+
+        // Give Slint a head start on the first frame before SD and Wi-Fi I/O.
+        #[cfg(feature = "board-kms")]
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
         tokio::spawn(sd::start(app_context.clone(), handles.sd_events));
         tokio::spawn(wifi::start(app_context, handles.wifi_events));
     });
