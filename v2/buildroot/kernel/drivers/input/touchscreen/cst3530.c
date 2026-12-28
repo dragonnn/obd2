@@ -17,6 +17,7 @@
 #include <linux/of.h>
 #include <linux/pm.h>
 #include <linux/regulator/consumer.h>
+#include <linux/workqueue.h>
 
 #include "cst3530-report.h"
 
@@ -25,6 +26,8 @@ struct cst3530 {
 	struct input_dev *input;
 	struct gpio_desc *reset;
 	struct touchscreen_properties prop;
+	struct work_struct init_work;
+	bool registered;
 	/* Serializes report processing with system suspend and resume. */
 	struct mutex lock;
 	bool suspended;
@@ -143,6 +146,31 @@ static void cst3530_power_off(void *data)
 	regulator_disable(data);
 }
 
+static void cst3530_init_work(struct work_struct *work)
+{
+	struct cst3530 *ts = container_of(work, struct cst3530, init_work);
+	struct device *dev = &ts->client->dev;
+	int ret;
+
+	cst3530_reset(ts);
+	/* No documented identity register; require the command to be ACKed. */
+	ret = cst3530_ack(ts);
+	if (ret) {
+		dev_err(dev, "Controller did not respond: %d\n", ret);
+		return;
+	}
+
+	ret = input_register_device(ts->input);
+	if (ret) {
+		dev_err(dev, "Cannot register touchscreen: %d\n", ret);
+		return;
+	}
+
+	ts->registered = true;
+	enable_irq(ts->client->irq);
+	dev_info(dev, "CST3530 using interrupt %d\n", ts->client->irq);
+}
+
 static int cst3530_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
@@ -176,11 +204,6 @@ static int cst3530_probe(struct i2c_client *client)
 	ts->reset = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
 	if (IS_ERR(ts->reset))
 		return dev_err_probe(dev, PTR_ERR(ts->reset), "Cannot get reset\n");
-	cst3530_reset(ts);
-	/* No documented identity register; require the command to be ACKed. */
-	ret = cst3530_ack(ts);
-	if (ret)
-		return dev_err_probe(dev, ret, "Controller did not respond\n");
 
 	input = devm_input_allocate_device(dev);
 	if (!input)
@@ -204,21 +227,37 @@ static int cst3530_probe(struct i2c_client *client)
 		return ret;
 
 	ret = devm_request_threaded_irq(dev, client->irq, NULL,
-					cst3530_irq, IRQF_ONESHOT,
+					cst3530_irq, IRQF_ONESHOT | IRQF_NO_AUTOEN,
 					dev_name(dev), ts);
 	if (ret)
 		return dev_err_probe(dev, ret, "Cannot request IRQ\n");
 
-	ret = input_register_device(input);
-	if (ret)
-		return ret;
-	dev_info(dev, "CST3530 using interrupt %d\n", client->irq);
+	/*
+	 * Even asynchronous probes are drained before mounting root. Let the
+	 * controller settle in parallel with both kernel and userspace init.
+	 */
+	INIT_WORK(&ts->init_work, cst3530_init_work);
+	queue_work(system_long_wq, &ts->init_work);
 	return 0;
+}
+
+static void cst3530_stop(struct i2c_client *client)
+{
+	struct cst3530 *ts = i2c_get_clientdata(client);
+
+	/* Finish any input registration before devres starts teardown. */
+	cancel_work_sync(&ts->init_work);
+	if (ts->registered)
+		disable_irq(client->irq);
 }
 
 static int __maybe_unused cst3530_suspend(struct device *dev)
 {
 	struct cst3530 *ts = i2c_get_clientdata(to_i2c_client(dev));
+
+	flush_work(&ts->init_work);
+	if (!ts->registered)
+		return 0;
 
 	disable_irq(ts->client->irq);
 	mutex_lock(&ts->lock);
@@ -232,6 +271,9 @@ static int __maybe_unused cst3530_resume(struct device *dev)
 {
 	struct cst3530 *ts = i2c_get_clientdata(to_i2c_client(dev));
 	int ret;
+
+	if (!ts->registered)
+		return 0;
 
 	mutex_lock(&ts->lock);
 	cst3530_reset(ts);
@@ -266,6 +308,8 @@ static struct i2c_driver cst3530_driver = {
 		.pm = &cst3530_pm_ops,
 	},
 	.probe_new = cst3530_probe,
+	.remove = cst3530_stop,
+	.shutdown = cst3530_stop,
 	.id_table = cst3530_id,
 };
 module_i2c_driver(cst3530_driver);
