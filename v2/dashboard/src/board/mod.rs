@@ -86,8 +86,23 @@ pub fn finish(_action: Action) -> std::io::Result<()> {
 #[cfg(feature = "board-kms")]
 pub const BACKLIGHT_BRIGHTNESS_PATH: &str = "/sys/class/backlight/co6300/brightness";
 
+pub fn initial_brightness() -> (i32, bool) {
+    // /run survives app restarts and A/B updates but is empty on board boot.
+    let boot = cfg!(feature = "board-kms") && fs::File::create_new("/run/obd2-backlight").is_ok();
+    let value = read_brightness();
+    if boot && value == 255 {
+        // U-Boot's CO6300 init sequence ends with DCS 51 80. The kernel
+        // adopts that panel unchanged but initializes its cached value to 255.
+        // Match the cache to the panel so the first fade step cannot flash.
+        const HANDOFF: i32 = 0x80;
+        write_brightness(HANDOFF);
+        return (HANDOFF, true);
+    }
+    (value, boot)
+}
+
 #[cfg(feature = "board-kms")]
-pub fn read_brightness() -> i32 {
+fn read_brightness() -> i32 {
     match fs::read_to_string(BACKLIGHT_BRIGHTNESS_PATH) {
         Ok(value) => match value.trim().parse::<i32>() {
             Ok(value) => value.clamp(0, 255),
@@ -104,7 +119,7 @@ pub fn read_brightness() -> i32 {
 }
 
 #[cfg(not(feature = "board-kms"))]
-pub fn read_brightness() -> i32 {
+fn read_brightness() -> i32 {
     255
 }
 

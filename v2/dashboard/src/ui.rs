@@ -13,6 +13,57 @@ use crate::context::AppContext;
 use crate::shutdown::Action;
 use crate::{AppWindow, DebugCard, DebugField, LogEntry};
 
+pub fn bind_brightness_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
+    use crate::{board, brightness};
+
+    let (initial, boot) = board::initial_brightness();
+    ui.set_brightness(initial);
+    let (slider, mut changes) = watch::channel(initial as u8);
+    ui.on_brightness_changed(move |value| {
+        slider.send_replace(value.clamp(0, 255) as u8);
+        board::write_brightness(value);
+    });
+
+    let sd = ctx.sd.clone();
+    let shutdown = ctx.shutdown.token.clone();
+    let window = ui.as_weak();
+    slint::spawn_local(async move {
+        if let Ok(dir) = sd.wait_for_mount().await {
+            // A touch while the card was mounting takes precedence over the file.
+            match brightness::load(dir).await {
+                Ok(Some(value))
+                    if !shutdown.is_cancelled() && !changes.has_changed().unwrap_or(true) =>
+                {
+                    let Some(ui) = window.upgrade() else { return };
+                    ui.set_brightness(value.into());
+                    if boot {
+                        tokio::spawn(brightness::fade(
+                            initial,
+                            value.into(),
+                            changes.clone(),
+                            shutdown.clone(),
+                            board::write_brightness,
+                        ));
+                    } else if initial != i32::from(value) {
+                        board::write_brightness(value.into());
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => warn!(%error, "Cannot read saved brightness"),
+            }
+        }
+
+        while let Some(value) = brightness::next_change(&mut changes, &shutdown).await {
+            if let Ok(dir) = sd.wait_for_mount().await
+                && let Err(error) = brightness::save(dir, value).await
+            {
+                warn!(%error, "Cannot save brightness");
+            }
+        }
+    })
+    .expect("spawn on the Slint event loop")
+}
+
 pub fn bind_shutdown_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
     let shutdown = ctx.shutdown.clone();
     ui.window().on_close_requested(move || {

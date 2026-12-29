@@ -78,6 +78,16 @@ mount failure. The probe waits up to five seconds for the device. Restart
 the dashboard after inserting a card later. The mounts survive app restarts.
 The desktop build leaves storage alone.
 
+## Screen brightness
+
+The Screen slider changes the backlight immediately. After 200 ms without a
+change, the dashboard saves the panel value (0–255) to `/mnt/sdcard/brightness`.
+On board boot, the backlight fades to the saved level over 480 ms
+once the SD card mounts. App restarts restore it immediately. Moving the
+slider during mounting or the fade takes priority. If the file is
+missing or invalid, the dashboard keeps the current panel brightness.
+Without a mounted card, changes last until the board loses power or reboots.
+
 ## Lyra Wi-Fi
 
 The `board-kms` build manages `wlan0` over the wpa_supplicant control socket

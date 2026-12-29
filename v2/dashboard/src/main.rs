@@ -11,6 +11,7 @@ use signal_hook::iterator::Signals;
 slint::include_modules!();
 
 mod board;
+mod brightness;
 mod can;
 mod context;
 mod logging;
@@ -43,7 +44,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let runtime = runtime::start(app_context.clone(), handles)?;
     board::install_platform()?;
     let ui = AppWindow::new()?;
-    ui.set_brightness(board::read_brightness());
 
     let ui_handle = ui.as_weak();
     ui.on_request_increase_value(move || {
@@ -51,10 +51,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         ui.set_counter(ui.get_counter() + 1);
     });
 
-    ui.on_brightness_changed(board::write_brightness);
-
     // Let futures on Slint's main thread use the runtime's Tokio timers.
     let guard = runtime.enter();
+    let _brightness = ui::bind_brightness_to_ui(&app_context, &ui);
     let _shutdown = ui::bind_shutdown_to_ui(&app_context, &ui);
     let _log_feed = ui::bind_logs_to_ui(&logs, &ui);
     let _ui_feed = ui::bind_obd2_to_ui(app_context.clone(), &ui);
