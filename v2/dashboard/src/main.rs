@@ -78,6 +78,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let _sd_feed = ui::bind_sd_to_ui(&app_context, &ui);
     let _radio_feed = ui::bind_radio_to_ui(&app_context, &ui);
 
+    // Queue behind the first framebuffer pan so the handoff shows the intact logo.
+    ui.as_weak()
+        .upgrade_in_event_loop(|ui| ui.set_reveal_dashboard(true))?;
     ui.run()?;
 
     Ok(())

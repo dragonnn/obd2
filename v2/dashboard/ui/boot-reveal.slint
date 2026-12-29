@@ -1,0 +1,59 @@
+export component BootReveal inherits Rectangle {
+    in property <bool> start;
+
+    // LinuxFB has no vsync pacing. Advance one step per tick so a slow
+    // framebuffer handoff can't skip the start of the fade.
+    private property <int> frame: 0;
+    private property <int> fade-frames: 11;
+    private property <int> open-frames: 18;
+    Timer {
+        interval: 20ms;
+        running: root.start && root.visible;
+        triggered => { root.frame += 1; }
+    }
+
+    pure function smooth(t: float) -> float {
+        return t * t * (3 - 2 * t);
+    }
+    private property <float> fade: smooth(min(1, frame / fade-frames));
+    private property <float> lift: smooth(max(0, (frame - fade-frames) / open-frames));
+    private property <length> cover: round((1 - lift) * root.height / 2 / 1px) * 1px;
+
+    visible: frame < fade-frames + open-frames;
+    clip: true;
+    background: transparent;
+
+    for side in 2: Rectangle {
+        x: 0px;
+        y: side == 0 ? 0px : root.height - self.height;
+        width: root.width;
+        height: root.cover;
+        background: black;
+    }
+
+    if root.fade < 1: Image {
+        source: @image-url("boot-logo.png");
+        width: self.source.width * 1px;
+        height: self.source.height * 1px;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        opacity: 1 - root.fade;
+    }
+
+    // One highlight grows out from the center, then follows both edges.
+    for side in (root.lift > 0 ? 2 : 1): Rectangle {
+        x: (root.width - self.width) / 2;
+        y: (side == 0 ? root.cover : root.height - root.cover) - self.height / 2;
+        width: root.width * (1 - (1 - root.fade) * (1 - root.fade));
+        height: 18px;
+        opacity: root.fade * (1 - root.lift);
+        background: @linear-gradient(180deg,
+            #4bffcb00, #4bffcb24 32%, #93ffe580 50%, #4bffcb24 68%, #4bffcb00);
+        Rectangle {
+            y: 8px;
+            height: 2px;
+            width: parent.width;
+            background: @linear-gradient(90deg, #93ffe500, #93ffe5 23%, #edfffa 50%, #93ffe5 77%, #93ffe500);
+        }
+    }
+}

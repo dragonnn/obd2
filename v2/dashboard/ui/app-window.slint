@@ -1,3 +1,4 @@
+import { BootReveal } from "boot-reveal.slint";
 import { MainObd2Dashboard } from "main-obd2-dashboard/mod.slint";
 import { MenuPage } from "menu/mod.slint";
 import { DebugCard } from "debug/mod.slint";
@@ -13,6 +14,7 @@ export component AppWindow inherits Window {
     width: 928px;
 
     title: "OBD2 Dashboard";
+    in property <bool> reveal-dashboard;
     in-out property <int> counter: 42;
     callback request-increase-value();
     in-out property <float> speed-kmh: 74;
@@ -126,5 +128,11 @@ export component AppWindow inherits Window {
                 shutdown-requested => { root.shutdown-requested(); }
             }
         }
+    }
+
+    BootReveal {
+        width: root.width;
+        height: root.height;
+        start: root.reveal-dashboard;
     }
 }

@@ -28,6 +28,7 @@ OBD2_DASHBOARD_CARGO_ENV = PKG_CONFIG_PATH=$(STAGING_DIR)/usr/lib/pkgconfig:$(ST
 # Buildroot overrides Cargo.toml's release settings. Restore the dashboard's
 # whole-program optimization and strip app-only deployments like the rootfs.
 OBD2_DASHBOARD_CARGO_ENV += \
+	LYRA_BOOT_LOGO=/project/device/u-boot/logo-co6300.bmp \
 	CARGO_PROFILE_RELEASE_LTO=true \
 	CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
 	CARGO_PROFILE_RELEASE_STRIP=symbols

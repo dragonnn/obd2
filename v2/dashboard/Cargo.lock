@@ -3039,6 +3039,7 @@ dependencies = [
  "fontique",
  "heapless 0.9.4",
  "hsmc",
+ "image",
  "input",
  "lucide-slint",
  "postcard-rpc",
