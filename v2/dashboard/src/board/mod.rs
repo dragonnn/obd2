@@ -28,7 +28,16 @@ pub fn install_platform() -> Result<(), Box<dyn std::error::Error>> {
         fonts.set_generic_families(family, std::iter::once(inter));
     }
     set_shared_collection(fonts)?;
-    touch::install()
+    touch::install()?;
+
+    // LinuxKMS draws before its first event dispatch. With fbcon disabled,
+    // Rockchip keeps scanning out the U-Boot logo until a pan selects fb0.
+    slint::invoke_from_event_loop(|| {
+        if let Err(err) = fs::write("/sys/class/graphics/fb0/pan", "0,0") {
+            error!("Failed to switch from the boot logo to fb0: {err}");
+        }
+    })?;
+    Ok(())
 }
 
 #[cfg(not(feature = "board-kms"))]

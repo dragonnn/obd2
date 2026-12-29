@@ -161,6 +161,19 @@ The SDK tree is bind-mounted into the container, so builds persist on the host
 and files are created with the current user's UID/GID. Expect the SDK and build
 outputs to consume substantial disk space.
 
+## Boot display
+
+U-Boot and Linux share the Kia bitmap in `device/u-boot/logo-co6300.bmp`.
+The CO6300 driver adopts the running panel. Linux uses `console=ttynull`
+with the framebuffer console disabled, and BusyBox starts no login prompt.
+Use `adb shell` and `dmesg` for boot diagnostics.
+
+Rockchip keeps displaying the logo while Slint draws into `/dev/fb0`.
+After the first frame the dashboard writes `0,0` to
+`/sys/class/graphics/fb0/pan` to select that framebuffer. An older app
+that only writes pixels to fb0 can leave the logo on screen. If the logo
+persists, check `pidof obd2` and `/sys/kernel/debug/dri/0/summary` over ADB.
+
 ## Early userspace
 
 BusyBox init uses `device/rootfs/etc/inittab`. The kernel mounts the root

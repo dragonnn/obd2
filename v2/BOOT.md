@@ -1,39 +1,103 @@
 # Lyra Zero W boot performance
 
-Measured 28 December 2026 on the RK3506B with SPI NAND, CO6300 AMOLED and the
-dashboard from `6b37ba8`. The usual boot path runs U-Boot, Linux 6.1.99,
+Measured 28–29 December 2026 on the RK3506B with SPI NAND and CO6300 AMOLED.
+The baseline used the dashboard from `6b37ba8`. The final console-enabled test
+used `3ee0b1d`. The boot path runs U-Boot, Linux 6.1.99,
 BusyBox init and the Slint dashboard directly from an A/B SquashFS slot.
 
-**Reading the kernel during panel startup brought Linux forward by
-218.3 ms.** The instrumented dashboard copied its first frame at **2.627 s**,
-187 ms earlier than the single-logo baseline. U-Boot kept all 230 ms of
-panel waits. Of the **611 ms** between starting `/sbin/init` and opening the
-app slot, the largest measured phase was udev startup at about 199 ms.
+**The Kia logo now stays up until the dashboard takes over at about
+2.3 s** on a warm reboot. This estimate uses the driver's delayed logo
+release. The app slot opens at **1.475 s**, 129 ms earlier than on the
+previous production image.
+
+**The instrumented dashboard copied its first frame at 2.488 s**, down
+from 2.627 s with U-Boot kernel prefetch alone. Moving CAN setup into the
+dashboard, reducing root filesystem reads and trimming udev dependencies
+cut the production interval from init to app slot open from **611 ms to
+432 ms**. The kernel and bootloader were unchanged in this comparison.
 
 ## Production timeline
 
 Times are seconds on the board's 24 MHz ARM counter. Each column gives the
 median of three software reboots. The original image used kernel #165.
-Both single-logo tests used #166 and the same production app in slot A.
+The next three columns used #166. The last column used #167 with the
+framebuffer console disabled. The new image ran from slot A.
 The first Linux timestamp includes the earlier loader stages and kernel decompression.
 It cannot isolate U-Boot, DDR training or the time from applying power.
 
-| Milestone | Before | Single logo | Kernel prefetch |
-| --- | ---: | ---: | ---: |
-| First Linux message | 0.990 | 0.953 | 0.735 |
-| Kernel RNG ready | 1.220 | 1.183 | 0.961 |
-| Linux adopts the panel | 1.316 | 1.278 | 1.057 |
-| Framebuffer registered | 1.404 | 1.366 | 1.132 |
-| Root SquashFS mounted | 1.424 | 1.386 | 1.152 |
-| Linux starts /sbin/init | 1.431 | 1.394 | 1.160 |
-| Touchscreen IRQ enabled | 1.505 | 1.471 | 1.248 |
-| First udevd message | 1.848 | 1.810 | 1.577 |
-| Active app slot opened | 2.052 | 2.023 | 1.770 |
-| UART DMA channels acquired | 2.383 | 2.349 | 2.112 |
-| SD filesystem mounted | 2.995 | 2.919 | 2.690 |
-| Wi-Fi module loading (cfg80211) | 3.053 | 2.999 | 2.766 |
+| Milestone | Before | Single logo | Kernel prefetch | CAN + rootfs + udev | Kia logo |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First Linux message | 0.990 | 0.953 | 0.735 | 0.734 | 0.740 |
+| Kernel RNG ready | 1.220 | 1.183 | 0.961 | 0.965 | 0.966 |
+| Linux adopts the panel | 1.316 | 1.278 | 1.057 | 1.059 | 1.060 |
+| Framebuffer registered | 1.404 | 1.366 | 1.132 | 1.136 | 1.064 |
+| Root SquashFS mounted | 1.424 | 1.386 | 1.152 | 1.156 | 1.071 |
+| Linux starts /sbin/init | 1.431 | 1.394 | 1.160 | 1.163 | 1.074 |
+| Touchscreen IRQ enabled | 1.505 | 1.471 | 1.248 | 1.250 | 1.249 |
+| First udevd message | 1.848 | 1.810 | 1.577 | 1.500 | 1.401 |
+| Active app slot opened | 2.052 | 2.023 | 1.770 | 1.604 | 1.475 |
+| UART DMA channels acquired | 2.383 | 2.349 | 2.112 | 1.913 | 1.811 |
+| SD filesystem mounted | 2.995 | 2.919 | 2.690 | 2.571 | 2.643 |
+| Wi-Fi module loading (cfg80211) | 3.053 | 2.999 | 2.766 | 2.604 | 2.482 |
 
-### First dashboard frame
+### Kia logo handoff
+
+The [kernel configuration](buildroot/kernel/arch/arm/configs/rk3506-squashfs.config)
+keeps fb0 and disables the framebuffer console. The median time from
+panel adoption to fb0 registration fell from about 77 ms to **4 ms**.
+The [dashboard](dashboard/src/board/mod.rs) selects fb0 after the first
+Slint render. On all three reboots the panel retained its U-Boot state,
+the display controller switched to the dashboard's 262×928 framebuffer
+and no getty ran. ADB and SSH remained available.
+
+Rockchip schedules logo memory release one second after dropping the
+logo framebuffer (`rockchip_drm_fb_destroy` in `rockchip_drm_fb.c`).
+The release appeared at 3.329, 3.354 and 3.329 s. Timer rounding, display
+refresh and workqueue scheduling add latency, so subtracting one second
+gives only an approximate handoff time. The previous instrumented
+first-copy numbers below use a different measurement point.
+
+## Early userspace changes
+
+Three software reboots per row. Changes are cumulative. Times are medians,
+and reads come from `/sys/block/mtdblock2/stat` when Rust entered `main()`.
+The four new rows used the same instrumented executable in slot A. The
+previous prefetch baseline used the older instrumented app in slot B.
+The production app omits the measurement code.
+
+| Change | Init to slot | Slot opens | First frame | Root reads at main |
+| --- | ---: | ---: | ---: | ---: |
+| U-Boot prefetch baseline | 621 ms | 1.778 s | 2.627 s | 7.11 MiB |
+| CAN in the dashboard | 506 ms | 1.676 s | 2.588 s | 6.81 MiB |
+| 64 KiB root SquashFS blocks | 494 ms | 1.653 s | 2.569 s | 6.67 MiB |
+| 8 KiB root read-ahead | 463 ms | 1.626 s | 2.503 s | 5.11 MiB |
+| Omit optional libkmod signer details | 437 ms | 1.598 s | **2.488 s** | 4.84 MiB |
+
+**CAN.** The dashboard [configures both links](dashboard/src/can/link.rs)
+in its existing OBD2 task over netlink, replacing the S14 script and six
+`ip` processes. The app opens its slot sooner. CAN becomes available later,
+once the app runs. The final benchmark logged completion of link setup at
+1.956 s. The old service brought the links up before the slot opened.
+The dashboard reuses configured links on restart. The production CAN socket
+also sets close-on-exec so a child process cannot retain an obsolete listener.
+
+**Root filesystem.** The [Buildroot configuration](buildroot/buildroot/configs/rockchip_rk3506_luckfox_defconfig)
+uses 64 KiB LZ4 blocks. The comparison image grew from 34.25 to 35.62 MiB.
+[S00loopback](buildroot/device/rootfs/etc/init.d/S00loopback) sets root
+read-ahead to 8 KiB after the virtual mounts, before udev and Slint.
+The block-size change alone had a small effect. Reducing speculative reads
+saved another 66 ms at the first frame in this sample.
+
+**udev.** Both udevd and udevadm linked OpenSSL through libkmod.
+The [Buildroot patch](buildroot/patches/lyra-kmod-startup.patch) skips
+optional PKCS#7 signer metadata parsing on this dashboard image when
+kmod tools are disabled. Kernel signature enforcement, module autoloading,
+udev rules and the hardware database are unchanged. The time from init
+to udev's first message fell from 384 to 339 ms. First-frame medians
+differed by 15 ms and the ranges overlapped. With all changes, the first
+frame landed at 2.468, 2.499 and 2.488 s.
+
+### Earlier dashboard frame measurements
 
 The same instrumented dashboard ran three times per image with 500 ms
 SD and Wi-Fi delays. It logged immediately after Slint's first framebuffer
@@ -122,7 +186,7 @@ The last interval includes subsequent FIT processing, handoff, kernel
 decompression and early Linux startup. The logo timestamp measures
 software completion. Measuring when pixels light up requires an external
 observation. The original loader, boot image, root filesystem and app
-payloads were byte-identical across the two single-logo measurements.
+payloads were byte-identical between the single-logo and kernel prefetch columns.
 
 Build with `./lyra-build uboot` and then `./lyra-build firmware`.
 To read the eight big-endian cells over SSH from the host, run
@@ -136,9 +200,9 @@ The cells give logo start and end, the three wait durations in table
 order, FIT load start and successful reuse time, then bytes reused.
 All times are in microseconds. The last two cells are zero on fallback.
 
-## Where the 611 ms before the app slot goes
+## Baseline trace of the original 611 ms
 
-On production firmware the median interval from `Run /sbin/init` to the
+Before the userspace changes the median interval from `Run /sbin/init` to the
 first active-slot MTD message was **610.7 ms** across three reboots.
 It measured **616.1 ms** on the first boot after restoring production.
 
@@ -157,7 +221,7 @@ rescaling them to the production time.
 | Start rcS and bring up loopback | 31.0 ms | 2,076 KiB |
 | Start syslogd and klogd | 40.5 ms | 2,148 KiB |
 | [S10udev](buildroot/device/rootfs/etc/init.d/S10udev) until CAN script starts | 198.9 ms | 3,972 KiB |
-| [S14can0](buildroot/device/rootfs/etc/init.d/S14can0) while input discovery runs | 112.6 ms | 5,024 KiB |
+| Former S14can0 script while input discovery runs | 112.6 ms | 5,024 KiB |
 | [S15 launcher](buildroot/device/rootfs/etc/init.d/S15obd2-dashboard) to active slot open | 27.5 ms | 5,032 KiB at slot helper launch |
 
 The read counts come from the sectors read field in
@@ -196,28 +260,18 @@ A smaller independent test is to rotate the 928 × 260 bitmap at build time.
 U-Boot currently rotates the decoded image by 90° in a per-pixel loop.
 Check orientation, stride and the Linux handoff before adopting it.
 
-### 2. Reduce early userspace reads and process launches
+### 2. Profile the remaining root filesystem reads
 
-**Test one `ip -batch -` invocation for both CAN interfaces.** On
-the running Lyra, six read-only `ip link show` commands took 41.7 ms in
-separate processes and 8.3 ms in one batch. Each of three trials averaged
-12 groups with warm caches. The 33 ms difference estimates process
-overhead. Measure actual boot with the bitrate, restart settings and both
-links verified, and check that libinput still sees the touchscreen when
-the dashboard starts earlier.
-
-The root filesystem uses 128 KiB LZ4 blocks and 128 KiB read-ahead.
-Test 64 KiB root blocks and smaller root read-ahead separately. Set
-read-ahead early enough to cover startup. The existing 8 KiB app tuning
-runs in S15, after most of this interval. In the three kernel prefetch
-profiling boots, root reads reached 7.11 MiB by Rust `main()` and
-10.31 MiB by the first frame, compared with 4.36 MiB from the app slot.
+Root reads reached 4.84 MiB by Rust `main()` and 9.46 MiB by the first
+frame, compared with 4.53 MiB from the app slot. Check how much of
+the later root traffic comes from SSH and USB startup. Keep recovery
+available if the dashboard fails to start.
 
 ### 3. Profile the remaining dashboard and kernel work
 
-- **Dashboard.** Median intervals were 232 ms from slot open to Rust
-  `main()`, 270 ms from there through platform setup, 137 ms to create
-  the window and read brightness, then 209 ms to the first frame.
+- **Dashboard.** Median intervals were 185 ms from slot open to Rust
+  `main()`, 298 ms from there through platform setup, 146 ms to create
+  the window and read brightness, then 262 ms to the first frame.
   Split the platform interval around Inter font loading, font
   registration and libinput setup. The final interval also includes
   callback setup and event-loop startup.
@@ -226,12 +280,7 @@ profiling boots, root reads reached 7.11 MiB by Rust `main()` and
   filesystem initializers and `jent_mod_init` in between. The latter runs
   a synchronous jitter entropy startup check. Profile the initcalls with
   `initcall_debug` before assigning the delay to any one of them. Root
-  mounting happens later and takes only 6.3 ms.
-- **Display.** Panel handoff to framebuffer registration takes 73–88 ms.
-  The last 28 ms follow the console switch log.
-  Test deferred framebuffer console takeover while keeping `/dev/fb0`
-  and a usable boot diagnostic path.
-
+  mounting happens later and takes only 6.4 ms.
 ## Baselines to keep
 
 - The touchscreen worker preserves reset timing and runs in parallel.
@@ -266,5 +315,5 @@ sdk/kernel/scripts/resource_tool --unpack --print --image=sdk/kernel/resource.im
 
 Check the panel status in `/sys/firmware/devicetree/base/display-subsystem/route/route-dsi/logo,uboot-status`.
 The three big-endian cells should report success, enabled output and the
-panel power mode. The board reported `0, 1, 0x9c` on all nine production runs,
+panel power mode. The board reported `0, 1, 0x9c` on all twelve production runs,
 and Linux logged `Taking over U-Boot display`.

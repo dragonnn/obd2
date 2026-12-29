@@ -39,7 +39,7 @@ int main(void)
 
     memset(map, 0, fix.smem_len);
 
-    console = open("/dev/console", O_RDONLY);
+    console = open("/dev/tty0", O_RDONLY);
     if (console < 0 || ioctl(console, VT_GETSTATE, &state) < 0) {
         perror("active VT");
         goto out;
