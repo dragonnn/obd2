@@ -1,9 +1,8 @@
-use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use tempfile::NamedTempFile;
+use tokio::fs;
 use wifi_ctrl::sta::Psk;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -42,8 +41,8 @@ impl Profiles {
         self.networks.iter().find(|p| p.ssid == ssid)
     }
 
-    pub fn load(path: &Path) -> io::Result<Self> {
-        let bytes = match fs::read(path) {
+    pub async fn load(path: &Path) -> io::Result<Self> {
+        let bytes = match fs::read(path).await {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(e),
@@ -65,13 +64,8 @@ impl Profiles {
         Ok(profiles)
     }
 
-    // Write next to the destination so renaming it is atomic, even on the SD card.
-    pub fn save(&self, path: &Path) -> io::Result<()> {
-        let dir = path.parent().unwrap();
-        let mut file = NamedTempFile::new_in(dir)?;
-        serde_json::to_writer_pretty(&mut file, self)?;
-        file.as_file().sync_all()?;
-        file.persist(path)?;
-        File::open(dir)?.sync_all()
+    pub async fn save(&self, path: &Path) -> io::Result<()> {
+        let bytes = serde_json::to_vec_pretty(self)?;
+        crate::sd::write_setting(path, &bytes).await
     }
 }

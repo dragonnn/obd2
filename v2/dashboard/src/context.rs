@@ -6,7 +6,7 @@ use types::{Pid, PidError, PidKind, RxFrame};
 
 use crate::can::obd2::{Obd2Event, Obd2PidSets};
 use crate::sd::{SdCard, SdEvent, SdHandles, SdSnapshot};
-use crate::shutdown::Shutdown;
+use crate::shutdown::{Shutdown, ShutdownGuard};
 use crate::wifi::{WifiEvent, WifiSnapshot};
 
 const OBD2_PID_UPDATE_QUEUE: usize = 32;
@@ -89,6 +89,12 @@ impl AppContext {
             },
             handles,
         )
+    }
+
+    /// Acquire before spawning and move the guard into the task. None means
+    /// the shutdown wait has finished and no more work should start.
+    pub fn shutdown_guard(&self) -> Option<ShutdownGuard> {
+        self.shutdown.guard()
     }
 
     /// Stores the latest value for a PID variant, replacing any previous one.

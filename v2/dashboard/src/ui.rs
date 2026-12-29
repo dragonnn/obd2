@@ -13,15 +13,27 @@ use crate::context::AppContext;
 use crate::shutdown::Action;
 use crate::{AppWindow, DebugCard, DebugField, LogEntry};
 
-pub fn bind_brightness_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
+pub async fn bind_brightness_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
     use crate::{board, brightness};
 
-    let (initial, boot) = board::initial_brightness();
+    let (initial, boot) = board::initial_brightness().await;
     ui.set_brightness(initial);
-    let (slider, mut changes) = watch::channel(initial as u8);
+
+    // One writer serializes panel updates. A delayed fade write must never
+    // overtake a slider adjustment.
+    let (panel, mut levels) = watch::channel(initial);
+    tokio::spawn(async move {
+        while levels.changed().await.is_ok() {
+            let value = *levels.borrow_and_update();
+            board::write_brightness(value).await;
+        }
+    });
+    let (slider, changes) = watch::channel(initial as u8);
+    brightness::persist(ctx, changes.clone());
+    let manual = panel.clone();
     ui.on_brightness_changed(move |value| {
         slider.send_replace(value.clamp(0, 255) as u8);
-        board::write_brightness(value);
+        manual.send_replace(value);
     });
 
     let sd = ctx.sd.clone();
@@ -40,24 +52,18 @@ pub fn bind_brightness_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHan
                         tokio::spawn(brightness::fade(
                             initial,
                             value.into(),
-                            changes.clone(),
-                            shutdown.clone(),
-                            board::write_brightness,
+                            changes,
+                            shutdown,
+                            move |level| {
+                                panel.send_replace(level);
+                            },
                         ));
                     } else if initial != i32::from(value) {
-                        board::write_brightness(value.into());
+                        panel.send_replace(value.into());
                     }
                 }
                 Ok(_) => {}
                 Err(error) => warn!(%error, "Cannot read saved brightness"),
-            }
-        }
-
-        while let Some(value) = brightness::next_change(&mut changes, &shutdown).await {
-            if let Ok(dir) = sd.wait_for_mount().await
-                && let Err(error) = brightness::save(dir, value).await
-            {
-                warn!(%error, "Cannot save brightness");
             }
         }
     })
@@ -80,17 +86,21 @@ pub fn bind_shutdown_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandl
         ui.on_reboot_requested(request(Action::Reboot));
         ui.on_shutdown_requested(request(Action::PowerOff));
     }
-    ui.on_shutdown_finished(|| {
-        let _ = slint::quit_event_loop();
-    });
+    let closed = Rc::new(tokio::sync::Notify::new());
+    let signal = closed.clone();
+    ui.on_shutdown_finished(move || signal.notify_one());
 
-    let token = ctx.shutdown.token.clone();
+    let shutdown = ctx.shutdown.clone();
     let window = ui.as_weak();
     slint::spawn_local(async move {
-        token.cancelled().await;
+        shutdown.token.cancelled().await;
         if let Some(ui) = window.upgrade() {
             ui.set_shutting_down(true);
         }
+        closed.notified().await;
+        // Keep pumping Slint while guarded futures on either executor finish.
+        shutdown.wait_for_guards().await;
+        let _ = slint::quit_event_loop();
     })
     .expect("spawn on the Slint event loop")
 }
@@ -506,6 +516,25 @@ pub fn bind_sd_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> 
             }
             if updates.changed().await.is_err() {
                 break;
+            }
+        }
+    })
+    .expect("spawn on the Slint event loop")
+}
+
+pub fn bind_sbc_temperature_to_ui(ui: &AppWindow) -> slint::JoinHandle<()> {
+    let weak = ui.as_weak();
+    slint::spawn_local(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let temperature = crate::board::sbc_temperature().await;
+            let Some(ui) = weak.upgrade() else { break };
+            let sbc = ui.global::<crate::SbcStatus>();
+            sbc.set_available(temperature.is_some());
+            if let Some(value) = temperature {
+                sbc.set_temperature(value);
             }
         }
     })

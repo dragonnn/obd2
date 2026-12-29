@@ -1,12 +1,10 @@
 //! Persist the slider's final position, keeping SD I/O off the Slint thread.
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use tempfile::NamedTempFile;
+use crate::context::AppContext;
 use tokio::sync::watch;
-use tokio::task::spawn_blocking;
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
@@ -15,8 +13,7 @@ const FADE_DURATION: Duration = Duration::from_millis(480);
 const SAVE_DELAY: Duration = Duration::from_millis(200);
 
 pub async fn load(dir: &Path) -> io::Result<Option<u8>> {
-    let path = dir.join(FILE);
-    let text = match spawn_blocking(move || fs::read_to_string(path)).await? {
+    let text = match tokio::fs::read_to_string(dir.join(FILE)).await {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -27,16 +24,27 @@ pub async fn load(dir: &Path) -> io::Result<Option<u8>> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-pub async fn save(dir: &Path, value: u8) -> io::Result<()> {
-    let dir = dir.to_owned();
-    spawn_blocking(move || {
-        let mut file = NamedTempFile::new_in(&dir)?;
-        writeln!(file, "{value}")?;
-        file.as_file().sync_all()?;
-        file.persist(dir.join(FILE))?;
-        File::open(dir)?.sync_all()
-    })
-    .await?
+async fn save(dir: &Path, value: u8) -> io::Result<()> {
+    crate::sd::write_setting(&dir.join(FILE), format!("{value}\n").as_bytes()).await
+}
+
+/// Run independently of Slint so even an immediate exit can flush a pending drag.
+pub fn persist(ctx: &AppContext, mut changes: watch::Receiver<u8>) {
+    let Some(guard) = ctx.shutdown_guard() else {
+        return;
+    };
+    let sd = ctx.sd.clone();
+    let shutdown = ctx.shutdown.token.clone();
+    tokio::spawn(async move {
+        let _guard = guard;
+        while let Some(value) = next_change(&mut changes, &shutdown).await {
+            if let Ok(dir) = sd.wait_for_mount().await
+                && let Err(error) = save(dir, value).await
+            {
+                warn!(%error, "Cannot save brightness");
+            }
+        }
+    });
 }
 
 /// Pace the backlight independently of Slint's software renderer. Skip late
@@ -83,11 +91,15 @@ pub async fn fade(
 }
 
 /// Collapse a drag into one write. A pending change is due immediately on shutdown.
-pub async fn next_change(
+async fn next_change(
     changes: &mut watch::Receiver<u8>,
     shutdown: &CancellationToken,
 ) -> Option<u8> {
-    changes.changed().await.ok()?;
+    tokio::select! {
+        biased;
+        result = changes.changed() => result.ok()?,
+        _ = shutdown.cancelled() => return None,
+    }
     loop {
         tokio::select! {
             _ = shutdown.cancelled() => break,
@@ -150,7 +162,7 @@ mod tests {
         let root = dir.path();
         assert_eq!(load(root).await.unwrap(), None);
         for bad in ["", "-1", "256", "bright"] {
-            fs::write(root.join(FILE), bad).unwrap();
+            tokio::fs::write(root.join(FILE), bad).await.unwrap();
             assert_eq!(
                 load(root).await.unwrap_err().kind(),
                 io::ErrorKind::InvalidData
@@ -182,5 +194,6 @@ mod tests {
         token.cancel();
         assert_eq!(next_change(&mut rx, &token).await, Some(60));
         assert_eq!(start.elapsed(), Duration::ZERO);
+        assert_eq!(next_change(&mut rx, &token).await, None);
     }
 }

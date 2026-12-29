@@ -72,11 +72,19 @@ rustc --edition 2024 --test src/touch_state.rs -o /tmp/touch-state-test
 ## Lyra SD card
 
 On the board, the dashboard mounts the ext4 partition /dev/mmcblk0p1 at
-/mnt/sdcard on a background thread. The SD icon immediately left of Wi-Fi
+/mnt/sdcard in a background Tokio task. The SD icon immediately left of Wi-Fi
 is amber while probing, white when mounted, dim when absent and red on
 mount failure. The probe waits up to five seconds for the device. Restart
 the dashboard after inserting a card later. The mounts survive app restarts.
 The desktop build leaves storage alone.
+
+## Shutdown
+
+Acquire `app_context.shutdown_guard()` before spawning work that must finish
+before exit. If it returns `None`, shutdown has already drained the guards.
+Move the guard into the task and keep it in scope through the last await.
+A guard keeps the runtime alive. A task that must outlive cancellation of
+its caller needs to run independently, as the Wi-Fi save does.
 
 ## Screen brightness
 
@@ -118,8 +126,8 @@ file. To preconfigure the board, use this format with your own values.
 
 Use one entry per SSID. A null password specifies an open network.
 Secured networks use WPA-PSK. Auto-connect defaults to true. Switching it
-off keeps the active connection until the link drops. Changes are saved
-by atomic replacement with owner-only permissions (0600). Passwords are
+off keeps the active connection until the link drops. Changes are written
+directly with owner-only permissions (0600). Passwords are
 stored as plain text on the card. Invalid files are left untouched and
 retried after five seconds.
 

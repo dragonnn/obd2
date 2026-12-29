@@ -1,6 +1,6 @@
 use super::*;
-use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use tokio::fs;
 use tokio::net::UnixDatagram;
 
 #[test]
@@ -21,21 +21,21 @@ fn profiles_use_the_mount_path_or_fall_back_to_ram() {
     }
 }
 
-#[test]
-fn profiles_round_trip_without_overwriting_bad_input() {
+#[tokio::test]
+async fn profiles_round_trip_without_overwriting_bad_input() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("wifi.json");
-    assert!(Profiles::load(&path).unwrap().networks.is_empty());
+    assert!(Profiles::load(&path).await.unwrap().networks.is_empty());
     let json = r#"{"networks":[{"ssid":"Home Wi-Fi","password":"test key 1"},
         {"ssid":"Public","password":null,"auto_connect":false}]}"#;
-    fs::write(&path, json).unwrap();
-    let profiles = Profiles::load(&path).unwrap();
+    fs::write(&path, json).await.unwrap();
+    let profiles = Profiles::load(&path).await.unwrap();
     assert!(profiles.get("Home Wi-Fi").unwrap().auto_connect);
-    profiles.save(&path).unwrap();
-    let reloaded = Profiles::load(&path).unwrap();
+    profiles.save(&path).await.unwrap();
+    let reloaded = Profiles::load(&path).await.unwrap();
     assert!(!reloaded.get("Public").unwrap().auto_connect);
     assert_eq!(
-        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        fs::metadata(&path).await.unwrap().permissions().mode() & 0o777,
         0o600
     );
     for invalid in [
@@ -43,9 +43,9 @@ fn profiles_round_trip_without_overwriting_bad_input() {
         r#"{"networks":[{"ssid":"A","password":"short"}]}"#,
         r#"{"networks":[{"ssid":"A"},{"ssid":"A"}]}"#,
     ] {
-        fs::write(&path, invalid).unwrap();
-        assert!(Profiles::load(&path).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+        fs::write(&path, invalid).await.unwrap();
+        assert!(Profiles::load(&path).await.is_err());
+        assert_eq!(fs::read_to_string(&path).await.unwrap(), invalid);
     }
 }
 
@@ -114,15 +114,18 @@ async fn station_lifecycle() {
         monitor: PathBuf::new(),
         status: OFFLINE,
     };
-    fs::write(&path, r#"{"networks":[{"ssid":"Open","password":null}]}"#).unwrap();
+    fs::write(&path, r#"{"networks":[{"ssid":"Open","password":null}]}"#)
+        .await
+        .unwrap();
     let (events, mut rx) = mpsc::unbounded_channel();
-    let (tx, mut updates) = watch::channel(WifiSnapshot::default());
+    let (app, _handles) = AppContext::new();
+    let mut updates = app.wifi_updates.subscribe();
     let mut visible = false;
     let station = serve(
         socket.to_str().unwrap(),
         path.clone(),
-        Profiles::load(&path).unwrap(),
-        tx,
+        Profiles::load(&path).await.unwrap(),
+        app,
         &mut rx,
         &mut visible,
         None,
@@ -171,7 +174,7 @@ async fn station_lifecycle() {
                     .await
                     .unwrap(),
             );
-            assert!(Profiles::load(&path).unwrap().get("Test").is_none());
+            assert!(Profiles::load(&path).await.unwrap().get("Test").is_none());
             if !success {
                 wpa.notify("<3>CTRL-EVENT-SSID-TEMP-DISABLED id=1 reason=WRONG_KEY")
                     .await;
@@ -199,6 +202,7 @@ async fn station_lifecycle() {
         }
         assert!(
             Profiles::load(&path)
+                .await
                 .unwrap()
                 .get("Test")
                 .unwrap()
@@ -222,6 +226,7 @@ async fn station_lifecycle() {
         wpa.expect("ENABLE_NETWORK 0 no-connect", "OK").await;
         assert!(
             !Profiles::load(&path)
+                .await
                 .unwrap()
                 .get("Test")
                 .unwrap()
@@ -242,7 +247,7 @@ async fn station_lifecycle() {
         wpa.expect("STATUS", OFFLINE).await;
         events.send(WifiEvent::Forget("Test".into())).unwrap();
         wpa.expect("REMOVE_NETWORK 1", "OK").await;
-        assert!(Profiles::load(&path).unwrap().get("Test").is_none());
+        assert!(Profiles::load(&path).await.unwrap().get("Test").is_none());
     };
     tokio::select! {
         result = station => panic!("station stopped: {result:?}"),
@@ -259,6 +264,7 @@ async fn restart_keeps_active_manual_network_until_forgotten() {
         &path,
         r#"{"networks":[{"ssid":"Test","password":"example1","auto_connect":false}]}"#,
     )
+    .await
     .unwrap();
     let mut wpa = Supplicant {
         socket: UnixDatagram::bind(&socket).unwrap(),
@@ -266,13 +272,14 @@ async fn restart_keeps_active_manual_network_until_forgotten() {
         status: ONLINE,
     };
     let (events, mut rx) = mpsc::unbounded_channel();
-    let (tx, mut updates) = watch::channel(WifiSnapshot::default());
+    let (app, _handles) = AppContext::new();
+    let mut updates = app.wifi_updates.subscribe();
     let mut visible = false;
     let station = serve(
         socket.to_str().unwrap(),
         path.clone(),
-        Profiles::load(&path).unwrap(),
-        tx,
+        Profiles::load(&path).await.unwrap(),
+        app,
         &mut rx,
         &mut visible,
         None,
@@ -298,7 +305,7 @@ async fn restart_keeps_active_manual_network_until_forgotten() {
             .unwrap();
         assert!(view.ip_address.is_none());
         assert!(view.networks.is_empty());
-        assert!(Profiles::load(&path).unwrap().networks.is_empty());
+        assert!(Profiles::load(&path).await.unwrap().networks.is_empty());
     };
     tokio::select! {
         result = station => panic!("station stopped: {result:?}"),

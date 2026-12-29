@@ -58,45 +58,56 @@ fn slot_info(status: &str) -> (String, String) {
     (slot.into(), flashed)
 }
 
-pub fn inspect() -> Details {
+pub async fn inspect() -> Details {
     let mut details = Details::default();
     if !cfg!(feature = "board-kms") {
         return details;
     }
-    if let Ok(out) = Command::new("/usr/sbin/obd2-slot").arg("status").output()
+    if let Ok(out) = Command::new("/usr/sbin/obd2-slot")
+        .arg("status")
+        .output()
+        .await
         && out.status.success()
     {
         (details.slot, details.flashed) = slot_info(&String::from_utf8_lossy(&out.stdout));
     }
-    details.present = Path::new(DEVICE).exists();
-    details.mounted = mounted();
+    details.present = fs::try_exists(DEVICE).await.unwrap_or(false);
+    details.mounted = mounted().await;
     if details.mounted
         && let Ok(v) = rustix::fs::statvfs(CARD)
     {
         // The dashboard runs as root and can use ext4's reserved blocks.
         details.usage = usage(v.f_blocks, v.f_bfree, v.f_frsize);
     }
-    details.disk = disk_id().ok();
+    details.disk = disk_id().await.ok();
     details
 }
 
-fn mounted() -> bool {
+async fn mounted() -> bool {
     fs::read_to_string("/proc/self/mounts")
+        .await
         .and_then(|s| card_mounted(&s))
         .unwrap_or(false)
 }
 
-fn disk_id() -> io::Result<u64> {
-    let dev = fs::symlink_metadata(DEVICE)?;
+async fn disk_id() -> io::Result<u64> {
+    let dev = fs::symlink_metadata(DEVICE).await?;
     if !cfg!(feature = "board-kms")
         || !dev.file_type().is_block_device()
         || dev.rdev() != rustix::fs::makedev(179, 1)
-        || fs::read_to_string("/sys/class/block/mmcblk0/device/type")?.trim() != "SD"
-        || fs::read_to_string("/sys/class/block/mmcblk0p1/partition")?.trim() != "1"
+        || fs::read_to_string("/sys/class/block/mmcblk0/device/type")
+            .await?
+            .trim()
+            != "SD"
+        || fs::read_to_string("/sys/class/block/mmcblk0p1/partition")
+            .await?
+            .trim()
+            != "1"
     {
         return Err(io::Error::other("unexpected SD device"));
     }
-    fs::read_to_string("/sys/class/block/mmcblk0/diskseq")?
+    fs::read_to_string("/sys/class/block/mmcblk0/diskseq")
+        .await?
         .trim()
         .parse()
         .map_err(io::Error::other)
@@ -130,8 +141,8 @@ fn mounts(info: &str) -> io::Result<Mounts> {
     Ok(found)
 }
 
-fn run(program: &str, args: &[&str]) -> io::Result<()> {
-    let out = Command::new(program).args(args).output()?;
+async fn run(program: &str, args: &[&str]) -> io::Result<()> {
+    let out = Command::new(program).args(args).output().await?;
     if out.status.success() {
         Ok(())
     } else {
@@ -143,7 +154,7 @@ fn run(program: &str, args: &[&str]) -> io::Result<()> {
     }
 }
 
-fn mkfs(device: &str) -> io::Result<()> {
+async fn mkfs(device: &str) -> io::Result<()> {
     run(
         "/sbin/mkfs.ext4",
         &[
@@ -159,72 +170,74 @@ fn mkfs(device: &str) -> io::Result<()> {
             device,
         ],
     )
+    .await
 }
 
 const SYSLOG: &str = "/etc/init.d/S01syslogd";
 
-fn layout() -> io::Result<Mounts> {
-    mounts(&fs::read_to_string("/proc/self/mountinfo")?)
+async fn layout() -> io::Result<Mounts> {
+    mounts(&fs::read_to_string("/proc/self/mountinfo").await?)
 }
 
-fn detach(path: &str) -> io::Result<()> {
+async fn detach(path: &str) -> io::Result<()> {
     // syslogd may take a moment to release its open file after SIGTERM.
     for _ in 0..10 {
-        if run("/bin/umount", &[path]).is_ok() {
+        if run("/bin/umount", &[path]).await.is_ok() {
             return Ok(());
         }
-        thread::sleep(Duration::from_millis(100));
+        sleep(Duration::from_millis(100)).await;
     }
     Err(io::Error::other("Card busy. Close files and try again."))
 }
 
-fn erase(expected: u64, before: &Mounts) -> io::Result<()> {
+async fn erase(expected: u64, before: &Mounts) -> io::Result<()> {
     if before.logs {
-        detach(LOG)?;
+        detach(LOG).await?;
     }
     if before.card {
-        detach(CARD)?;
+        detach(CARD).await?;
     }
     // Never force an unmount. Recheck both the disk and all mounts just
     // before mkfs, including cards swapped while the dialog was open.
-    if disk_id()? != expected || layout()? != Mounts::default() {
+    if disk_id().await? != expected || layout().await? != Mounts::default() {
         return Err(io::Error::other("Card changed or still mounted"));
     }
-    mkfs(DEVICE)
+    mkfs(DEVICE).await
 }
 
-fn restore() -> io::Result<()> {
-    if !mounted() {
-        mount(&["-t", "ext4", "-o", "noatime,nodiratime", DEVICE, CARD])?;
+async fn restore() -> io::Result<()> {
+    if !mounted().await {
+        mount(&["-t", "ext4", "-o", "noatime,nodiratime", DEVICE, CARD]).await?;
     }
-    prepare_fish()?;
-    if !layout()?.logs {
-        fs::create_dir_all("/mnt/sdcard/log")?;
-        mount(&["--bind", "/mnt/sdcard/log", LOG])?;
+    prepare_fish().await?;
+    if !layout().await?.logs {
+        fs::create_dir_all("/mnt/sdcard/log").await?;
+        mount(&["--bind", "/mnt/sdcard/log", LOG]).await?;
     }
     Ok(())
 }
 
-pub(super) fn format(expected: u64) -> io::Result<()> {
-    if !cfg!(feature = "board-kms") || disk_id()? != expected {
+pub(super) async fn format(expected: u64) -> io::Result<()> {
+    if !cfg!(feature = "board-kms") || disk_id().await? != expected {
         return Err(io::Error::other("Card changed. Refresh and try again."));
     }
-    let before = layout()?;
+    let before = layout().await?;
     // The launcher and updates take this same lock.
     let lock = OpenOptions::new()
         .write(true)
-        .open("/run/obd2-dashboard.lock")?;
-    lock.try_lock()
+        .open("/run/obd2-dashboard.lock")
+        .await?;
+    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
         .map_err(|_| io::Error::other("Dashboard update in progress"))?;
-    run(SYSLOG, &["stop"])?;
-    let result = erase(expected, &before);
+    run(SYSLOG, &["stop"]).await?;
+    let result = erase(expected, &before).await;
     // Always try to restore service, including on EBUSY and mkfs errors.
-    let remount = if disk_id().ok() == Some(expected) {
-        restore()
+    let remount = if disk_id().await.ok() == Some(expected) {
+        restore().await
     } else {
         Err(io::Error::other("Card was removed"))
     };
-    let logging = run(SYSLOG, &["start"]);
+    let logging = run(SYSLOG, &["start"]).await;
     if let Err(error) = &remount {
         warn!(%error, "Cannot restore SD mounts");
     }
@@ -284,21 +297,29 @@ mod tests {
     }
 
     #[cfg(not(feature = "board-kms"))]
-    #[test]
-    fn desktop_cannot_format() {
-        assert!(format(1).is_err());
+    #[tokio::test]
+    async fn desktop_cannot_format() {
+        assert!(format(1).await.is_err());
     }
 
-    #[test]
+    #[tokio::test]
     #[ignore = "requires host e2fsprogs"]
-    fn formats_only_a_disposable_file() {
+    async fn formats_only_a_disposable_file() {
         let image = tempfile::NamedTempFile::new().unwrap();
-        image.as_file().set_len(512 * 1024 * 1024).unwrap();
-        mkfs(image.path().to_str().unwrap()).unwrap();
+        File::options()
+            .write(true)
+            .open(image.path())
+            .await
+            .unwrap()
+            .set_len(512 * 1024 * 1024)
+            .await
+            .unwrap();
+        mkfs(image.path().to_str().unwrap()).await.unwrap();
         let out = Command::new("tune2fs")
             .arg("-l")
             .arg(image.path())
             .output()
+            .await
             .unwrap();
         assert!(out.status.success());
         let info = String::from_utf8_lossy(&out.stdout);

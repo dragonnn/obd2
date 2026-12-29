@@ -1,5 +1,6 @@
 import { PidAvailable } from "../availability.slint";
-import { IconDisplay, LabIconSet } from "../../icons.slint";
+import { Reading } from "../reading.slint";
+import { IconDisplay, IconSet, LabIconSet } from "../../icons.slint";
 import { Wifi, WifiIcon } from "../../wifi.slint";
 import { AuxBattery } from "aux-battery.slint";
 import { GpsStatus } from "gps.slint";
@@ -7,6 +8,11 @@ import { LteStatus, ModemBattery } from "lte.slint";
 import { AcStatus, HumidityStatus } from "ac.slint";
 
 import { Storage, SdState } from "../../storage.slint";
+
+export global SbcStatus {
+    in property <bool> available;
+    in property <float> temperature;
+}
 
 export component BottomBar inherits Rectangle {
     in property <float> auxiliary-voltage: 14.2;
@@ -42,8 +48,30 @@ export component BottomBar inherits Rectangle {
     // Leave the center of the strip clear for status messages.
     HorizontalLayout {
         x: parent.width - self.width; y: 9px;
-        width: 232px; height: 40px;
+        width: 232px + sbc.width + root.indicator-spacing; height: 40px;
         spacing: root.indicator-spacing;
+        sbc := Rectangle {
+            width: 104px;
+            visible: SbcStatus.available;
+            IconDisplay {
+                x: 0px; y: 4px;
+                size: 32px;
+                icon: IconSet.Cpu;
+                stroke: #ccd6d0;
+                stroke-width: 1.75;
+            }
+            Reading {
+                x: 36px;
+                width: parent.width - self.x;
+                height: parent.height;
+                value: "\{round(SbcStatus.temperature)}";
+                unit: "°C";
+                alignment: start;
+                size: 22px;
+                unit-size: 16px;
+                spacing: 2px;
+            }
+        }
         IconDisplay {
             size: 32px;
             y: 4px;

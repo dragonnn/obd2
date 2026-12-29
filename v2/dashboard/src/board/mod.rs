@@ -1,18 +1,40 @@
-use std::fs;
+use tokio::fs;
 
 use crate::shutdown::Action;
 
 #[cfg(feature = "board-kms")]
 mod touch;
 
+pub async fn sbc_temperature() -> Option<f32> {
+    let raw = fs::read_to_string("/sys/class/thermal/thermal_zone0/temp")
+        .await
+        .ok()?;
+    parse_temperature(&raw)
+}
+
+fn parse_temperature(raw: &str) -> Option<f32> {
+    let millidegrees = raw.trim().parse::<i32>().ok()?;
+    Some(millidegrees as f32 / 1000.0)
+}
+
+#[test]
+fn thermal_zone_reports_millidegrees_celsius() {
+    assert_eq!(parse_temperature("42500\n"), Some(42.5));
+    assert_eq!(parse_temperature("-1250\n"), Some(-1.25));
+    assert_eq!(parse_temperature("0\n"), Some(0.0));
+    assert_eq!(parse_temperature("invalid"), None);
+}
+
 #[cfg(feature = "board-kms")]
-pub fn install_platform() -> Result<(), Box<dyn std::error::Error>> {
+pub async fn install_platform() -> Result<(), Box<dyn std::error::Error>> {
     use slint::fontique_012::set_shared_collection;
 
     // Supply fonts before touch::install selects the backend. This skips
     // Fontconfig's XML scan while keeping Slint's IBM Plex Mono imports.
     const INTER: &str = "/usr/share/fonts/slint/Inter-VariableFont.ttf";
-    let data = fs::read(INTER).map_err(|err| format!("Cannot read {INTER}: {err}"))?;
+    let data = fs::read(INTER)
+        .await
+        .map_err(|err| format!("Cannot read {INTER}: {err}"))?;
     let mut fonts = fontique::Collection::new(fontique::CollectionOptions {
         system_fonts: false,
         ..Default::default()
@@ -31,18 +53,18 @@ pub fn install_platform() -> Result<(), Box<dyn std::error::Error>> {
     set_shared_collection(fonts)?;
     touch::install()?;
 
-    // LinuxKMS draws before its first event dispatch. With fbcon disabled,
-    // Rockchip keeps scanning out the U-Boot logo until a pan selects fb0.
-    slint::invoke_from_event_loop(|| {
-        if let Err(err) = fs::write("/sys/class/graphics/fb0/pan", "0,0") {
-            error!("Failed to switch from the boot logo to fb0: {err}");
-        }
-    })?;
     Ok(())
 }
 
+pub async fn show_framebuffer() {
+    #[cfg(feature = "board-kms")]
+    if let Err(err) = fs::write("/sys/class/graphics/fb0/pan", "0,0").await {
+        error!("Failed to switch from the boot logo to fb0: {err}");
+    }
+}
+
 #[cfg(not(feature = "board-kms"))]
-pub fn install_platform() -> Result<(), Box<dyn std::error::Error>> {
+pub async fn install_platform() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
@@ -86,24 +108,25 @@ pub fn finish(_action: Action) -> std::io::Result<()> {
 #[cfg(feature = "board-kms")]
 pub const BACKLIGHT_BRIGHTNESS_PATH: &str = "/sys/class/backlight/co6300/brightness";
 
-pub fn initial_brightness() -> (i32, bool) {
+pub async fn initial_brightness() -> (i32, bool) {
     // /run survives app restarts and A/B updates but is empty on board boot.
-    let boot = cfg!(feature = "board-kms") && fs::File::create_new("/run/obd2-backlight").is_ok();
-    let value = read_brightness();
+    let boot =
+        cfg!(feature = "board-kms") && fs::File::create_new("/run/obd2-backlight").await.is_ok();
+    let value = read_brightness().await;
     if boot && value == 255 {
         // U-Boot's CO6300 init sequence ends with DCS 51 80. The kernel
         // adopts that panel unchanged but initializes its cached value to 255.
         // Match the cache to the panel so the first fade step cannot flash.
         const HANDOFF: i32 = 0x80;
-        write_brightness(HANDOFF);
+        write_brightness(HANDOFF).await;
         return (HANDOFF, true);
     }
     (value, boot)
 }
 
 #[cfg(feature = "board-kms")]
-fn read_brightness() -> i32 {
-    match fs::read_to_string(BACKLIGHT_BRIGHTNESS_PATH) {
+async fn read_brightness() -> i32 {
+    match fs::read_to_string(BACKLIGHT_BRIGHTNESS_PATH).await {
         Ok(value) => match value.trim().parse::<i32>() {
             Ok(value) => value.clamp(0, 255),
             Err(error) => {
@@ -119,19 +142,19 @@ fn read_brightness() -> i32 {
 }
 
 #[cfg(not(feature = "board-kms"))]
-fn read_brightness() -> i32 {
+async fn read_brightness() -> i32 {
     255
 }
 
 #[cfg(feature = "board-kms")]
-pub fn write_brightness(value: i32) {
+pub async fn write_brightness(value: i32) {
     let value = value.clamp(0, 255);
-    if let Err(error) = fs::write(BACKLIGHT_BRIGHTNESS_PATH, value.to_string()) {
+    if let Err(error) = fs::write(BACKLIGHT_BRIGHTNESS_PATH, value.to_string()).await {
         eprintln!("settings menu: failed to write brightness: {error}");
     }
 }
 
 #[cfg(not(feature = "board-kms"))]
-pub fn write_brightness(value: i32) {
+pub async fn write_brightness(value: i32) {
     eprintln!("settings menu: brightness {value} is disabled outside the board-kms build");
 }

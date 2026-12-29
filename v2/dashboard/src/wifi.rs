@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use hsmc::statechart;
-use tokio::sync::{broadcast, watch};
+use tokio::sync::broadcast;
 use tokio::time::timeout;
 use wifi_ctrl::sta::{self, Broadcast, ScanResults};
 
@@ -78,7 +78,7 @@ pub enum WifiEvent {
 pub struct WifiContext {
     client: sta::RequestClient,
     notifications: sta::BroadcastReceiver,
-    updates: watch::Sender<WifiSnapshot>,
+    app: AppContext,
     snapshot: WifiSnapshot,
     path: PathBuf,
     profiles: Profiles,
@@ -159,7 +159,7 @@ impl WifiContext {
     fn publish(&mut self) {
         self.snapshot.networks = self.networks();
         self.snapshot.scanning = self.scan.is_some();
-        self.updates.send_if_modified(|previous| {
+        self.app.wifi_updates.send_if_modified(|previous| {
             if *previous == self.snapshot {
                 return false;
             }
@@ -183,9 +183,15 @@ impl WifiContext {
     }
 
     async fn save(&mut self, next: Profiles) -> bool {
-        // sync_all on a removable card can block other dashboard tasks.
+        // A shutdown or remount can cancel the station while a write is in flight.
+        let Some(guard) = self.app.shutdown_guard() else {
+            return false;
+        };
         let path = self.path.clone();
-        let write = tokio::task::spawn_blocking(move || next.save(&path).map(|()| next));
+        let write = tokio::spawn(async move {
+            let _guard = guard;
+            next.save(&path).await.map(|()| next)
+        });
         let result = write.await.map_err(std::io::Error::other).and_then(|r| r);
         match result {
             Ok(profiles) => {
@@ -406,13 +412,13 @@ pub async fn start(ctx: AppContext, mut requests: mpsc::UnboundedReceiver<WifiEv
         let mount = ctx.sd.wait_for_mount().await;
         let changed = ctx.sd.mount_changed();
         let path = profile_path(mount);
-        let reason = match Profiles::load(&path) {
+        let reason = match Profiles::load(&path).await {
             Ok(profiles) => {
                 let service = serve(
                     board::SOCKET,
                     path,
                     profiles,
-                    ctx.wifi_updates.clone(),
+                    ctx.clone(),
                     &mut requests,
                     &mut visible,
                     Some(board::Dhcp::default()),
@@ -442,7 +448,7 @@ async fn serve(
     socket: &str,
     path: PathBuf,
     profiles: Profiles,
-    updates: watch::Sender<WifiSnapshot>,
+    app: AppContext,
     requests: &mut mpsc::UnboundedReceiver<WifiEvent>,
     visible: &mut bool,
     dhcp: Option<board::Dhcp>,
@@ -452,7 +458,7 @@ async fn serve(
     let mut ctx = WifiContext {
         client: setup.get_request_client(),
         notifications: setup.get_broadcast_receiver(),
-        updates,
+        app,
         path,
         profiles,
         dhcp,

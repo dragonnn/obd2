@@ -1,13 +1,15 @@
-//! One boot attempt on the blocking pool. Both mounts outlive the dashboard.
-use std::fs::{self, File, OpenOptions, Permissions};
+//! Mount the card once at boot. Both mounts outlive the dashboard.
+use std::fs::Permissions;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Command;
 use std::sync::Arc;
-use std::thread;
 use std::time::{Duration, Instant};
+use tokio::fs::{self, File, OpenOptions};
+use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
+use tokio::time::sleep;
 
 use crate::{SdState, context::AppContext};
 use tokio::sync::{mpsc, watch};
@@ -106,13 +108,31 @@ impl SdCard {
     }
 }
 
-/// The runtime owns the event loop. Only the synchronous filesystem calls
-/// and subprocesses run on Tokio's blocking pool.
+/// Write directly, keeping both new and existing settings files owner-only.
+pub async fn write_setting(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)
+        .await?;
+    file.set_permissions(Permissions::from_mode(0o600)).await?;
+    file.write_all(bytes).await?;
+    file.flush().await?;
+    file.sync_all().await
+}
+
 pub async fn start(ctx: AppContext, mut handles: SdHandles) {
+    if ctx.shutdown.token.is_cancelled() {
+        return;
+    }
+    let Some(startup) = ctx.shutdown_guard() else {
+        return;
+    };
     let started = Instant::now();
-    let result = tokio::task::spawn_blocking(mount_card)
-        .await
-        .unwrap_or(Err(MountError::WorkerStopped));
+    let result = mount_card(&ctx.shutdown.token).await;
     let state = match &result {
         Ok(_) => SdState::Mounted,
         Err(MountError::Missing) => SdState::Missing,
@@ -129,18 +149,28 @@ pub async fn start(ctx: AppContext, mut handles: SdHandles) {
         "SD card"
     );
     if state == SdState::Mounted {
-        let _ = tokio::task::spawn_blocking(|| {
-            if let Err(error) = prepare_fish() {
-                warn!(%error, "Cannot prepare fish configuration on SD card");
-            }
-            if let Err(error) = persist_logs() {
-                warn!(%error, "Cannot persist boot logs on SD card");
-            }
-        })
-        .await;
+        if let Err(error) = prepare_fish().await {
+            warn!(%error, "Cannot prepare fish configuration on SD card");
+        }
+        if let Err(error) = persist_logs().await {
+            warn!(%error, "Cannot persist boot logs on SD card");
+        }
     }
+    drop(startup);
 
-    while let Some(event) = handles.events.recv().await {
+    // Stop taking requests on shutdown, but finish an active format and remount.
+    loop {
+        let event = tokio::select! {
+            biased;
+            _ = ctx.shutdown.token.cancelled() => return,
+            event = handles.events.recv() => match event {
+                Some(event) => event,
+                None => return,
+            },
+        };
+        let Some(_guard) = ctx.shutdown_guard() else {
+            return;
+        };
         let formatting = matches!(event, SdEvent::Format(_));
         ctx.sd_updates.send_modify(|info| {
             info.busy = true;
@@ -153,11 +183,7 @@ pub async fn start(ctx: AppContext, mut handles: SdHandles) {
         let mut message = String::new();
         if let SdEvent::Format(disk) = event {
             handles.result.send_replace(None);
-            let result = tokio::task::spawn_blocking(move || storage::format(disk))
-                .await
-                .map_err(io::Error::other)
-                .and_then(|r| r);
-            message = match result {
+            message = match storage::format(disk).await {
                 Ok(()) => "SD card formatted".into(),
                 Err(error) => {
                     warn!(%error, "SD format failed");
@@ -165,12 +191,7 @@ pub async fn start(ctx: AppContext, mut handles: SdHandles) {
                 }
             };
         }
-        let details = tokio::task::spawn_blocking(storage::inspect)
-            .await
-            .unwrap_or_else(|_| {
-                message = "Could not read storage information".into();
-                Default::default()
-            });
+        let details = storage::inspect().await;
         let state = if details.mounted {
             SdState::Mounted
         } else if details.present {
@@ -195,8 +216,8 @@ pub async fn start(ctx: AppContext, mut handles: SdHandles) {
     }
 }
 
-fn mount(args: &[&str]) -> io::Result<()> {
-    let output = Command::new("/bin/mount").args(args).output()?;
+async fn mount(args: &[&str]) -> io::Result<()> {
+    let output = Command::new("/bin/mount").args(args).output().await?;
     if !output.status.success() {
         let detail = String::from_utf8_lossy(&output.stderr);
         return Err(io::Error::other(format!(
@@ -222,33 +243,36 @@ fn card_mounted(mounts: &str) -> io::Result<bool> {
     Ok(false)
 }
 
-fn mount_card() -> MountResult {
+async fn mount_card(shutdown: &tokio_util::sync::CancellationToken) -> MountResult {
     if !cfg!(feature = "board-kms") {
         return Err(MountError::Missing);
     }
-    if card_mounted(&fs::read_to_string("/proc/self/mounts")?)? {
+    if card_mounted(&fs::read_to_string("/proc/self/mounts").await?)? {
         return Ok(Path::new(CARD));
     }
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !Path::new(DEVICE).try_exists()? {
+    while !fs::try_exists(DEVICE).await? {
         if Instant::now() >= deadline {
             return Err(MountError::Missing);
         }
-        thread::sleep(Duration::from_millis(200));
+        tokio::select! {
+            _ = shutdown.cancelled() => return Err(MountError::WorkerStopped),
+            _ = sleep(Duration::from_millis(200)) => {}
+        }
     }
-    mount(&["-t", "ext4", "-o", "noatime,nodiratime", DEVICE, CARD])?;
+    mount(&["-t", "ext4", "-o", "noatime,nodiratime", DEVICE, CARD]).await?;
     Ok(Path::new(CARD))
 }
 
-fn prepare_fish() -> io::Result<()> {
+async fn prepare_fish() -> io::Result<()> {
     let fish = Path::new(CARD).join("fish");
-    fs::create_dir_all(fish.join("completions"))?;
-    fs::set_permissions(fish, Permissions::from_mode(0o700))
+    fs::create_dir_all(fish.join("completions")).await?;
+    fs::set_permissions(fish, Permissions::from_mode(0o700)).await
 }
 
-fn persist_logs() -> io::Result<()> {
+async fn persist_logs() -> io::Result<()> {
     // A restart must never stack another bind mount or append logs to themselves.
-    let mounts = fs::read_to_string("/proc/self/mounts")?;
+    let mounts = fs::read_to_string("/proc/self/mounts").await?;
     if mounts.lines().any(|line| {
         let mut fields = line.split_whitespace();
         fields.nth(1) == Some(LOG) && fields.next() != Some("tmpfs")
@@ -256,27 +280,29 @@ fn persist_logs() -> io::Result<()> {
         return Ok(());
     }
 
-    fs::create_dir_all("/mnt/sdcard/log")?;
-    let early = File::open(LOG)?;
-    mount(&["--bind", "/mnt/sdcard/log", LOG])?;
+    fs::create_dir_all("/mnt/sdcard/log").await?;
+    let early = File::open(LOG).await?;
+    mount(&["--bind", "/mnt/sdcard/log", LOG]).await?;
 
     // BusyBox syslogd reopens its log on the first write in a new second.
     // Keep a handle to the hidden tmpfs while it finishes writing there.
-    thread::sleep(Duration::from_secs(1));
+    sleep(Duration::from_secs(1)).await;
     let tmpfs = Path::new("/proc/self/fd").join(early.as_raw_fd().to_string());
-    append_logs(&tmpfs, Path::new(LOG))
+    append_logs(&tmpfs, Path::new(LOG)).await
 }
 
-fn append_logs(from: &Path, to: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(from)? {
-        let entry = entry?;
-        if entry.file_type()?.is_file() {
-            let mut input = File::open(entry.path())?;
+async fn append_logs(from: &Path, to: &Path) -> io::Result<()> {
+    let mut entries = fs::read_dir(from).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        if entry.file_type().await?.is_file() {
+            let mut input = File::open(entry.path()).await?;
             let mut output = OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(to.join(entry.file_name()))?;
-            io::copy(&mut input, &mut output)?;
+                .open(to.join(entry.file_name()))
+                .await?;
+            tokio::io::copy(&mut input, &mut output).await?;
+            output.flush().await?;
         }
     }
     Ok(())
@@ -336,14 +362,31 @@ mod tests {
         assert!(card_mounted("tmpfs /mnt/sdcard tmpfs rw 0 0").is_err());
     }
 
-    #[test]
-    fn keeps_previous_boot_messages() {
+    #[tokio::test]
+    async fn direct_settings_writes_truncate_and_reject_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("file");
+        let link = dir.path().join("link");
+        write_setting(&target, b"longer").await.unwrap();
+        write_setting(&target, b"new").await.unwrap();
+        fs::symlink(&target, &link).await.unwrap();
+        assert!(write_setting(&link, b"oops").await.is_err());
+        assert_eq!(fs::read(&target).await.unwrap(), b"new");
+    }
+
+    #[tokio::test]
+    async fn keeps_previous_boot_messages() {
         let tmp = tempfile::tempdir().unwrap();
         let card = tempfile::tempdir().unwrap();
         let messages = card.path().join("messages");
-        fs::write(&messages, "previous\n").unwrap();
-        fs::write(tmp.path().join("messages"), "boot\n").unwrap();
-        append_logs(tmp.path(), card.path()).unwrap();
-        assert_eq!(fs::read_to_string(messages).unwrap(), "previous\nboot\n");
+        fs::write(&messages, "previous\n").await.unwrap();
+        fs::write(tmp.path().join("messages"), "boot\n")
+            .await
+            .unwrap();
+        append_logs(tmp.path(), card.path()).await.unwrap();
+        assert_eq!(
+            fs::read_to_string(messages).await.unwrap(),
+            "previous\nboot\n"
+        );
     }
 }

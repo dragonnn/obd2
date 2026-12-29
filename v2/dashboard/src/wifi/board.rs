@@ -3,6 +3,7 @@ use std::os::unix::net::UnixDatagram;
 use std::path::Path;
 use std::time::Duration;
 
+use tokio::fs;
 use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
 
@@ -12,7 +13,7 @@ pub const SOCKET: &str = "/run/wpa_supplicant/wlan0";
 const IFACE: &str = "wlan0";
 
 async fn load_modules() -> Result<()> {
-    let _ = std::fs::write("/sys/class/rfkill/rfkill0/state", "1");
+    let _ = fs::write("/sys/class/rfkill/rfkill0/state", "1").await;
     for module in [
         "6.1.99/kernel/lib/crypto/libarc4.ko",
         "6.1.99/kernel/net/wireless/cfg80211.ko",
@@ -21,10 +22,7 @@ async fn load_modules() -> Result<()> {
         "aic8800_fdrv.ko",
     ] {
         let path = Path::new("/usr/lib/modules").join(module);
-        if Path::new("/sys/module")
-            .join(path.file_stem().unwrap())
-            .exists()
-        {
+        if fs::try_exists(Path::new("/sys/module").join(path.file_stem().unwrap())).await? {
             continue;
         }
         let status = Command::new("/sbin/insmod").arg(&path).status().await?;
@@ -33,16 +31,17 @@ async fn load_modules() -> Result<()> {
         }
     }
     timeout(Duration::from_secs(15), async {
-        while !Path::new("/sys/class/net/wlan0").exists() {
+        while !fs::try_exists("/sys/class/net/wlan0").await? {
             sleep(Duration::from_millis(250)).await;
         }
+        Ok::<(), std::io::Error>(())
     })
-    .await?;
+    .await??;
     Ok(())
 }
 
 pub async fn start_supplicant() -> Result<()> {
-    if !Path::new("/sys/class/net/wlan0").exists() {
+    if !fs::try_exists("/sys/class/net/wlan0").await? {
         load_modules().await?;
     }
     if UnixDatagram::unbound()?.connect(SOCKET).is_err() {

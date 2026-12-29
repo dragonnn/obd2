@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
 
     let runtime = runtime::start(app_context.clone(), handles)?;
-    board::install_platform()?;
+    runtime.block_on(board::install_platform())?;
     let ui = AppWindow::new()?;
 
     let ui_handle = ui.as_weak();
@@ -53,22 +53,29 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // Let futures on Slint's main thread use the runtime's Tokio timers.
     let guard = runtime.enter();
-    let _brightness = ui::bind_brightness_to_ui(&app_context, &ui);
+    let _brightness = runtime.block_on(ui::bind_brightness_to_ui(&app_context, &ui));
     let _shutdown = ui::bind_shutdown_to_ui(&app_context, &ui);
     let _log_feed = ui::bind_logs_to_ui(&logs, &ui);
     let _ui_feed = ui::bind_obd2_to_ui(app_context.clone(), &ui);
     let _wifi_feed = ui::bind_wifi_to_ui(&app_context, &ui);
     let _sd_feed = ui::bind_sd_to_ui(&app_context, &ui);
     let _radio_feed = ui::bind_radio_to_ui(&app_context, &ui);
+    let _sbc_feed = ui::bind_sbc_temperature_to_ui(&ui);
 
-    // Queue behind the first framebuffer pan so the handoff shows the intact logo.
-    ui.as_weak()
-        .upgrade_in_event_loop(|ui| ui.set_reveal_dashboard(true))?;
+    // LinuxKMS draws the intact logo before dispatching this first callback.
+    let window = ui.as_weak();
+    let _reveal = slint::spawn_local(async move {
+        board::show_framebuffer().await;
+        if let Some(ui) = window.upgrade() {
+            ui.set_reveal_dashboard(true);
+        }
+    })?;
     let result = ui.run();
 
-    // Let in-flight blocking work (including SD writes) finish before Linux
-    // starts unmounting filesystems. The last logo stays on fb0.
+    // Also drain Tokio if the event loop ended without a shutdown animation.
+    app_context.shutdown.request(Action::Exit);
     drop(guard);
+    runtime.block_on(app_context.shutdown.wait_for_guards());
     drop(runtime);
     if let Some(action) = app_context.shutdown.action() {
         board::finish(action)?;
