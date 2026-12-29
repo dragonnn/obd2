@@ -1,5 +1,6 @@
 use std::fs;
-use std::process::Command;
+
+use crate::shutdown::Action;
 
 #[cfg(feature = "board-kms")]
 mod touch;
@@ -61,16 +62,25 @@ pub fn configure_backend() {
 pub fn configure_backend() {}
 
 #[cfg(feature = "board-kms")]
-pub fn spawn_system_action(name: &str, program: &str, args: &[&str]) {
-    match Command::new(program).args(args).spawn() {
-        Ok(_) => eprintln!("power menu: requested {name}"),
-        Err(error) => eprintln!("power menu: failed to request {name}: {error}"),
-    }
+pub fn finish(action: Action) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+
+    // Replace the dashboard so the restart script can unmount its app slot.
+    let error = match action {
+        Action::Exit => return Ok(()),
+        Action::Restart => Command::new("/etc/init.d/S15obd2-dashboard")
+            .arg("restart")
+            .exec(),
+        Action::Reboot => Command::new("/sbin/reboot").arg("-f").exec(),
+        Action::PowerOff => Command::new("/sbin/poweroff").exec(),
+    };
+    Err(error)
 }
 
 #[cfg(not(feature = "board-kms"))]
-pub fn spawn_system_action(name: &str, _program: &str, _args: &[&str]) {
-    eprintln!("power menu: {name} is disabled outside the board-kms build");
+pub fn finish(_action: Action) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(feature = "board-kms")]

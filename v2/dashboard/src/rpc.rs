@@ -17,10 +17,11 @@ use protocol::{
 };
 use tokio::sync::{broadcast, watch};
 use tokio::time::{Instant, sleep_until, timeout};
-use tracing::{debug, error, info, warn};
+use tracing::{debug, info, warn};
 use types::{Modem, RxFrame};
 
 use crate::context::{AppContext, ModemBattery};
+use crate::shutdown::Action;
 
 // U9 connects the nRF UART to Lyra UART1 (TX pin 15, RX pin 16).
 const UART: &str = "/dev/ttyS1";
@@ -43,9 +44,8 @@ pub async fn start(app_context: AppContext) {
         app_context.modem_signal.clone(),
         app_context.modem_battery.clone(),
     ));
-    let mut shutdown_started = false;
     loop {
-        match serve(&mut shutdown_started, &app_context).await {
+        match serve(&app_context).await {
             Ok(()) => debug!("UART RPC connection closed"),
             Err(error) => warn!(port = UART, %error, "UART RPC disconnected"),
         }
@@ -98,10 +98,7 @@ async fn track_radio(
     }
 }
 
-async fn serve(
-    shutdown_started: &mut bool,
-    app_context: &AppContext,
-) -> Result<(), Box<dyn Error>> {
+async fn serve(app_context: &AppContext) -> Result<(), Box<dyn Error>> {
     let client = HostClient::<WireError>::try_new_serial_cobs(
         UART,
         ERROR_PATH,
@@ -113,7 +110,7 @@ async fn serve(
 
     // Subscribe per connection so reconnects start with fresh readings.
     let result = tokio::select! {
-        result = answer(&client, shutdown_started, app_context) => result,
+        result = answer(&client, app_context) => result,
         result = publish_pids(&client, app_context) => result.map_err(Into::into),
     };
 
@@ -157,7 +154,6 @@ async fn publish_pids(
 
 async fn answer(
     client: &HostClient<WireError>,
-    shutdown_started: &mut bool,
     app_context: &AppContext,
 ) -> Result<(), Box<dyn Error>> {
     let mut radio = client
@@ -222,9 +218,8 @@ async fn answer(
                         continue;
                     }
                 }
-                // The firmware has the acknowledgement, so the reply left this
-                // port and poweroff may stop us at any moment.
-                poweroff(shutdown_started);
+                // Keep answering probes while Slint closes the shutters.
+                app_context.shutdown.request(Action::PowerOff);
             }
         }
     }
@@ -244,28 +239,6 @@ fn recv<T>(received: Result<T, MultiSubRxError>, what: &str) -> Result<Option<T>
             warn!(what, dropped, "Dropped stale UART RPC messages");
             Ok(None)
         }
-    }
-}
-
-fn poweroff(shutdown_started: &mut bool) {
-    if *shutdown_started {
-        debug!("Poweroff already requested");
-        return;
-    }
-    match tokio::process::Command::new("/sbin/poweroff").spawn() {
-        Ok(mut child) => {
-            *shutdown_started = true;
-            info!("Poweroff started");
-            // BusyBox syncs storage before notifying init. Keep answering probes.
-            tokio::spawn(async move {
-                match child.wait().await {
-                    Ok(status) if status.success() => {}
-                    Ok(status) => error!(%status, "Poweroff failed"),
-                    Err(error) => error!(%error, "Could not wait for poweroff"),
-                }
-            });
-        }
-        Err(error) => error!(%error, "Could not start poweroff"),
     }
 }
 

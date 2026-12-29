@@ -6,6 +6,7 @@ use types::{Pid, PidError, PidKind, RxFrame};
 
 use crate::can::obd2::{Obd2Event, Obd2PidSets};
 use crate::sd::{SdCard, SdEvent, SdHandles, SdSnapshot};
+use crate::shutdown::Shutdown;
 use crate::wifi::{WifiEvent, WifiSnapshot};
 
 const OBD2_PID_UPDATE_QUEUE: usize = 32;
@@ -20,6 +21,7 @@ pub struct ModemBattery {
 
 #[derive(Clone)]
 pub struct AppContext {
+    pub shutdown: Arc<Shutdown>,
     pub sd: SdCard,
     pub sd_events: mpsc::UnboundedSender<SdEvent>,
     pub sd_updates: watch::Sender<SdSnapshot>,
@@ -65,6 +67,7 @@ impl AppContext {
 
         (
             Self {
+                shutdown: Arc::default(),
                 sd,
                 sd_events,
                 sd_updates: watch::Sender::new(SdSnapshot::default()),

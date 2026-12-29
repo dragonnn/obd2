@@ -4,6 +4,7 @@ extern crate tracing;
 use std::error::Error;
 use std::thread;
 
+use shutdown::Action;
 use signal_hook::consts::{SIGINT, SIGQUIT, SIGTERM};
 use signal_hook::iterator::Signals;
 
@@ -17,6 +18,7 @@ mod prelude;
 mod rpc;
 mod runtime;
 mod sd;
+mod shutdown;
 mod ui;
 mod wifi;
 
@@ -30,24 +32,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     board::configure_backend();
     let (app_context, handles) = context::AppContext::new();
 
-    // Keep the runtime alive for the whole UI session; dropping it aborts RPC.
-    let runtime = runtime::start(app_context.clone(), handles)?;
-
-    board::install_platform()?;
-    let ui = AppWindow::new()?;
-    ui.set_brightness(board::read_brightness());
-
-    // SIGTERM does not unwind Rust stack frames. Ask Slint's event loop to
-    // quit instead, so the KMS/framebuffer backend is dropped normally and
-    // releases the display for the next application.
+    let shutdown = app_context.shutdown.clone();
     let mut signals = Signals::new([SIGINT, SIGQUIT, SIGTERM])?;
     thread::spawn(move || {
         if signals.forever().next().is_some() {
-            let _ = slint::invoke_from_event_loop(|| {
-                let _ = slint::quit_event_loop();
-            });
+            shutdown.request(Action::Exit);
         }
     });
+
+    let runtime = runtime::start(app_context.clone(), handles)?;
+    board::install_platform()?;
+    let ui = AppWindow::new()?;
+    ui.set_brightness(board::read_brightness());
 
     let ui_handle = ui.as_weak();
     ui.on_request_increase_value(move || {
@@ -55,23 +51,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         ui.set_counter(ui.get_counter() + 1);
     });
 
-    ui.on_restart_requested(|| {
-        board::spawn_system_action(
-            "application restart",
-            "/etc/init.d/S15obd2-dashboard",
-            &["restart"],
-        );
-    });
-    ui.on_reboot_requested(|| {
-        board::spawn_system_action("system reboot", "/sbin/reboot", &["-f"]);
-    });
-    ui.on_shutdown_requested(|| {
-        board::spawn_system_action("system shutdown", "/sbin/poweroff", &[]);
-    });
     ui.on_brightness_changed(board::write_brightness);
 
     // Let futures on Slint's main thread use the runtime's Tokio timers.
-    let _guard = runtime.enter();
+    let guard = runtime.enter();
+    let _shutdown = ui::bind_shutdown_to_ui(&app_context, &ui);
     let _log_feed = ui::bind_logs_to_ui(&logs, &ui);
     let _ui_feed = ui::bind_obd2_to_ui(app_context.clone(), &ui);
     let _wifi_feed = ui::bind_wifi_to_ui(&app_context, &ui);
@@ -81,7 +65,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Queue behind the first framebuffer pan so the handoff shows the intact logo.
     ui.as_weak()
         .upgrade_in_event_loop(|ui| ui.set_reveal_dashboard(true))?;
-    ui.run()?;
+    let result = ui.run();
+
+    // Let in-flight blocking work (including SD writes) finish before Linux
+    // starts unmounting filesystems. The last logo stays on fb0.
+    drop(guard);
+    drop(runtime);
+    if let Some(action) = app_context.shutdown.action() {
+        board::finish(action)?;
+    }
+    result?;
 
     Ok(())
 }

@@ -2,16 +2,29 @@ import { SettingsColors } from "menu/settings-colors.slint";
 
 export component BootReveal inherits Rectangle {
     in property <bool> start;
+    in property <bool> closing;
+    callback closed();
 
     // LinuxFB has no vsync pacing. Advance one step per tick so a slow
     // framebuffer handoff can't skip the start of the reveal.
     private property <int> frame: 0;
     private property <int> beam-frames: 8;
     private property <int> open-frames: 21;
+    private property <bool> finished: false;
     Timer {
         interval: 20ms;
-        running: root.start && root.visible;
-        triggered => { root.frame += 1; }
+        running: root.closing ? !root.finished : root.start && root.visible;
+        triggered => {
+            if !root.closing {
+                root.frame += 1;
+            } else if root.frame > 0 {
+                root.frame -= 1;
+            } else {
+                // Leave one render pass for the intact logo before quitting Slint.
+                root.finished = true;
+                root.closed();
+            }
+        }
     }
 
     pure function smooth(t: float) -> float {

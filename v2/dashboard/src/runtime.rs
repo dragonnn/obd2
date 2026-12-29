@@ -6,6 +6,7 @@
 use std::error::Error;
 
 use tokio::runtime::{Builder, Runtime};
+use tokio_util::sync::CancellationToken;
 use tracing::info;
 
 use crate::can::obd2;
@@ -23,18 +24,27 @@ pub fn start(
     let runtime = Builder::new_multi_thread().enable_all().build()?;
 
     runtime.spawn(async move {
+        // Keep the manager's UART probes alive through the closing animation.
         tokio::spawn(rpc::start(app_context.clone()));
-        tokio::spawn(obd2::start(app_context.clone(), handles.obd2_pids_events));
+        let token = app_context.shutdown.token.clone();
+        spawn_worker(
+            &token,
+            obd2::start(app_context.clone(), handles.obd2_pids_events),
+        );
 
         // Give Slint a head start on the first frame before SD and Wi-Fi I/O.
         #[cfg(feature = "board-kms")]
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
-        tokio::spawn(sd::start(app_context.clone(), handles.sd_events));
-        tokio::spawn(wifi::start(app_context, handles.wifi_events));
+        spawn_worker(&token, sd::start(app_context.clone(), handles.sd_events));
+        spawn_worker(&token, wifi::start(app_context, handles.wifi_events));
     });
     info!("tokio runtime started");
 
     // The caller keeps the runtime alive; dropping it would cancel its tasks.
     Ok(runtime)
+}
+
+fn spawn_worker(token: &CancellationToken, worker: impl Future<Output = ()> + Send + 'static) {
+    tokio::spawn(token.clone().run_until_cancelled_owned(worker));
 }

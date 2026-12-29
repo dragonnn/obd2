@@ -10,7 +10,39 @@ use types::{Pid, PidKind};
 
 use crate::can::obd2::{Obd2Event, Obd2PidSets};
 use crate::context::AppContext;
+use crate::shutdown::Action;
 use crate::{AppWindow, DebugCard, DebugField, LogEntry};
+
+pub fn bind_shutdown_to_ui(ctx: &AppContext, ui: &AppWindow) -> slint::JoinHandle<()> {
+    let shutdown = ctx.shutdown.clone();
+    ui.window().on_close_requested(move || {
+        shutdown.request(Action::Exit);
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    #[cfg(feature = "board-kms")]
+    {
+        let request = |action| {
+            let shutdown = ctx.shutdown.clone();
+            move || shutdown.request(action)
+        };
+        ui.on_restart_requested(request(Action::Restart));
+        ui.on_reboot_requested(request(Action::Reboot));
+        ui.on_shutdown_requested(request(Action::PowerOff));
+    }
+    ui.on_shutdown_finished(|| {
+        let _ = slint::quit_event_loop();
+    });
+
+    let token = ctx.shutdown.token.clone();
+    let window = ui.as_weak();
+    slint::spawn_local(async move {
+        token.cancelled().await;
+        if let Some(ui) = window.upgrade() {
+            ui.set_shutting_down(true);
+        }
+    })
+    .expect("spawn on the Slint event loop")
+}
 
 /// Bridges the OBD2 PID store into the Slint UI.
 ///
