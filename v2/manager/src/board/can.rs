@@ -47,6 +47,10 @@ impl Can {
         Ok(variant)
     }
 
+    pub fn is_awake(&self) -> bool {
+        self.wake
+    }
+
     /// Wake a configured controller and start classic CAN operation.
     pub async fn wake(&mut self) -> Result<(), Error> {
         if self.wake {

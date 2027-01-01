@@ -7,7 +7,10 @@ extern crate alloc;
 // re-exports there reach call sites through their `use crate::macros::*;`.
 #[macro_use]
 pub mod macros;
+mod obd2_frame;
 pub mod pids;
+
+pub use obd2_frame::Obd2Frame;
 
 use crate::macros::{DebugFields, Format};
 use alloc::string::String;
@@ -28,12 +31,6 @@ mod serializer;
 
 static CRC: Crc<u32> = Crc::<u32>::new(&CRC_32_ISCSI);
 static SHARED_KEY: &[u8; 32] = include_bytes!("../shared_key.bin");
-
-#[derive(Default, Debug, Format, PartialEq, Clone, Deserialize, Serialize, Schema)]
-pub struct Obd2Frame {
-    pub pid: u16,
-    pub data: alloc::vec::Vec<u8>,
-}
 
 #[derive(Default, Debug, Format, DebugFields, PartialEq, Clone, Deserialize, Serialize, Schema)]
 #[cfg_attr(feature = "egui", derive(egui_probe::EguiProbe))]

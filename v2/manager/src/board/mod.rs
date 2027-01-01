@@ -28,8 +28,9 @@ static SPI_BUS: StaticCell<SpiBus> = StaticCell::new();
 static DASHBOARD_UART_RX: ConstStaticCell<[u8; 1024]> = ConstStaticCell::new([0; 1024]);
 static DASHBOARD_UART_TX: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
 
-// One byte-aligned update can use up to FRAME_BYTES, plus allocator bookkeeping.
-const HEAP_BYTES: usize = 4 * 1024;
+// Eight queued OBD2 replies can hold 4 KiB of payloads. Leave room for
+// incoming UART/radio frames, encryption buffers and allocator bookkeeping.
+const HEAP_BYTES: usize = 12 * 1024;
 #[global_allocator]
 static HEAP: Heap = Heap::empty();
 static HEAP_MEMORY: ConstStaticCell<[u8; HEAP_BYTES]> = ConstStaticCell::new([0; HEAP_BYTES]);

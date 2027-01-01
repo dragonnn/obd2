@@ -166,6 +166,16 @@ fn delivery_session() {
     acks::record(decode(&pid).id);
     poll();
     assert!(LOG.lock().unwrap().last().unwrap().ends_with("kind=IcuPid attempts=2 last=17 ms total=517 ms"));
+
+    // Custom replies must survive a full telemetry queue and keep the original request ID.
+    for _ in 0..delivery::MAX_PENDING {
+        sender().try_send(TxFrame::Temperature(20.0)).unwrap();
+    }
+    let response = types::Obd2Frame { pid: 0x7df, data: vec![3, 0x41, 13, 42, 0, 0, 0, 0] };
+    delivery::obd2_response_sender().send(response.clone());
+    poll();
+    let reply = decode(&TX_PACKETS.try_receive().unwrap());
+    assert!(matches!(reply.frame, TxFrame::Obd2Frame(frame) if frame == response));
 }
 
 mod sync_tests;

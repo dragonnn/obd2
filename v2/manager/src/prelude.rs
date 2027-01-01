@@ -7,9 +7,15 @@ pub use crate::tasks::{
         sender as obd2_event_sender,
     },
     car::state::{CarEvent, CarSender, sender as car_event_sender},
-    dashboard::state::{DashboardEvent, DashboardSender, sender as dashboard_event_sender},
+    dashboard::{
+        rpc::{DashboardObd2RequestSender, dashboard_obd2_request_sender},
+        state::{DashboardEvent, DashboardSender, sender as dashboard_event_sender},
+    },
     eink::state::{EinkCarState, EinkEvent, EinkSender, sender as eink_event_sender},
-    radio::{RadioReceiver, RadioSender, receiver as radio_event_receiver, sender as radio_event_sender},
+    radio::{
+        Obd2ResponseSender, RadioReceiver, RadioSender, obd2_response_sender, receiver as radio_event_receiver,
+        sender as radio_event_sender,
+    },
     telemetry::{
         Source as TelemetryPidSource, TelemetryEvent, TelemetrySender, TelemetryUpdatePidSender,
         sender as telemetry_event_sender, update_pid_sender as telemetry_update_pid_sender,

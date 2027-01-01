@@ -137,10 +137,10 @@ impl Obd2 {
                 0x20 => {
                     if let Some(obd2_message_length) = obd2_message_length {
                         let new_obd2_message_id = data[0] & 0x0F;
-                        if new_obd2_message_id == obd2_message_id + 1 {
+                        if new_obd2_message_id == (obd2_message_id + 1) & 0x0F {
                             self.obd2_message_buffer
                                 .extend_from_slice(&data[1..])
-                                .expect("consecutive frame fits the buffer");
+                                .map_err(|_| Obd2Error::Parse)?;
                             if self.obd2_message_buffer.len() >= obd2_message_length {
                                 obd2_data = Some(self.obd2_message_buffer.as_slice());
                                 break 'outer;

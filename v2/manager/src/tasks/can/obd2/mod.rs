@@ -4,7 +4,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channe
 use embassy_time::{Instant, Timer, with_timeout};
 use heapless::index_map::FnvIndexMap;
 use hsmc::{Duration, statechart};
-use types::{PidError, pids::PidTrait};
+use types::{Obd2Frame, PidError, pids::PidTrait};
 
 mod charging;
 mod ignition_off;
@@ -148,6 +148,7 @@ pub enum Obd2PidSets {
 #[derive(Debug, Clone)]
 pub enum Obd2Event {
     SelectSet(Obd2PidSets),
+    Custom(Obd2Frame),
 }
 
 pub struct Obd2Context {
@@ -156,6 +157,7 @@ pub struct Obd2Context {
     car_event_sender: CarSender,
     telemetry_update_pid_sender: TelemetryUpdatePidSender,
     obd2_refresh_sender: Obd2RefreshSender,
+    obd2_response_sender: Obd2ResponseSender,
 }
 
 impl Obd2Context {
@@ -193,6 +195,7 @@ statechart! {
         on(SelectSet(Obd2PidSets::IgnitionOff)) => IgnitionOff;
         on(SelectSet(Obd2PidSets::Charging)) => Charging;
         on(SelectSet(Obd2PidSets::None)) => Sleep;
+        on(Custom(frame: Obd2Frame)) => custom;
 
         state Sleep {
             entry: on_enter;
@@ -211,6 +214,37 @@ statechart! {
         state Charging {
             entry: on_enter;
             on(every Duration::from_secs(1)) => read;
+        }
+    }
+}
+
+impl Obd2StateActions for Obd2StateActionContext<'_> {
+    async fn custom(&mut self, frame: Obd2Frame) {
+        let request = match frame.request() {
+            Ok(request) => request,
+            Err(response) => {
+                error!("Invalid OBD2 request id={} len={}", frame.pid, frame.data.len());
+                self.obd2_response_sender.send(response);
+                return;
+            }
+        };
+        let restore_sleep = !self.obd2.can.is_awake();
+        if restore_sleep && let Err(err) = self.obd2.can.wake().await {
+            error!("obd2 can wake failed: {}", err);
+            self.obd2.sleep().await;
+            return;
+        }
+        let timeout = embassy_time::Duration::try_from(Obd2Frame::REQUEST_TIMEOUT).unwrap();
+        match with_timeout(timeout, self.obd2.request(&request)).await {
+            Ok(Ok(data)) => match frame.response(data) {
+                Some(response) => self.obd2_response_sender.send(response),
+                None => warn!("OBD2 response too large: {} bytes", data.len()),
+            },
+            Ok(Err(err)) => warn!("OBD2 request id={} failed: {}", frame.pid, err),
+            Err(_) => warn!("OBD2 request id={} timed out", frame.pid),
+        }
+        if restore_sleep {
+            self.obd2.sleep().await;
         }
     }
 }
@@ -243,6 +277,7 @@ pub async fn run(mut obd2: Can) {
         car_event_sender: car_event_sender(),
         telemetry_update_pid_sender: telemetry_update_pid_sender(TelemetryPidSource::LocalCan),
         obd2_refresh_sender: obd2_refresh_sender(),
+        obd2_response_sender: obd2_response_sender(),
     };
     let mut machine = Obd2State::new(ctx, &EVENT_CHAN);
     machine.run().await.unwrap();

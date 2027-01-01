@@ -93,8 +93,8 @@ impl super::Obd2 {
                         //internal_debug!("consecutive frame {:x?}", data);
                         if let Some(obd2_message_length) = obd2_message_length {
                             let new_obd2_message_id = data[0] & 0x0F;
-                            if new_obd2_message_id == obd2_message_id + 1 {
-                                unwrap!(self.obd2_message_buffer.extend_from_slice(&data[1..]).ok());
+                            if new_obd2_message_id == (obd2_message_id + 1) & 0x0F {
+                                self.obd2_message_buffer.extend_from_slice(&data[1..]).map_err(|_| Obd2Error::Parse)?;
                                 //unwrap!(self.obd2_message_buffer.extend_from_slice(&data));
                                 if self.obd2_message_buffer.len() >= obd2_message_length {
                                     //self.obd2_message_buffer.truncate(obd2_message_length);

@@ -11,7 +11,7 @@ pub use bridge_sync::RadioState;
 use bridge_sync::{BridgeSync, SEARCH_LENGTH};
 use defmt::{Debug2Format, debug, info, warn};
 use delivery::{Attempt, TX_PACKETS};
-pub use delivery::{RadioSender, sender};
+pub use delivery::{Obd2ResponseSender, RadioSender, obd2_response_sender, sender};
 use embassy_futures::select::{Either4, select4};
 use embassy_nrf::{Peri, peripherals};
 use embassy_sync::{

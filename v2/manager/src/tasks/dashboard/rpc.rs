@@ -3,9 +3,9 @@
 use embassy_executor::Spawner;
 use embassy_futures::{
     join::join,
-    select::{Either4, select4},
+    select::{Either5, select5},
 };
-use embassy_sync::pubsub::WaitResult;
+use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as ChannelMutex, channel, pubsub::WaitResult};
 use embassy_sync_0_7::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::Timer;
 // define_dispatch only uses the spawn function for spawned handlers.
@@ -24,10 +24,10 @@ use postcard_rpc::{
 };
 use protocol::{
     ControlId, EchoEndpoint, EchoPayload, HostAliveEndpoint, Obd2PidErrorTopic, Obd2PidTopic, Obd2PidsRefreshedTopic,
-    RadioEventTopic, RadioRxTopic, RadioTxTopic, ShutdownAckEndpoint,
+    Obd2RequestTopic, Obd2ResponseTopic, RadioEventTopic, RadioRxTopic, RadioTxTopic, ShutdownAckEndpoint,
 };
 use static_cell::ConstStaticCell;
-use types::{Pid, PidError};
+use types::{Obd2Frame, Pid, PidError};
 
 use crate::{
     board::{DashboardUart, DashboardUartRx, DashboardUartTx},
@@ -45,10 +45,19 @@ static WIRE: WireStorage<DashboardUartRx, DashboardUartTx, CriticalSectionRawMut
     WireStorage::new();
 static RX_FRAME: ConstStaticCell<[u8; FRAME_BYTES]> = ConstStaticCell::new([0; FRAME_BYTES]);
 
+// Hold requests through dashboard boot. Leaving IgnitionOn clears unsent requests.
+static OBD2_REQUESTS: channel::Channel<ChannelMutex, Obd2Frame, 8> = channel::Channel::new();
+pub type DashboardObd2RequestSender = channel::Sender<'static, ChannelMutex, Obd2Frame, 8>;
+
+pub fn dashboard_obd2_request_sender() -> DashboardObd2RequestSender {
+    OBD2_REQUESTS.sender()
+}
+
 pub struct RpcContext {
     car_event_sender: CarSender,
     telemetry_update_pid_sender: TelemetryUpdatePidSender,
     obd2_refresh_sender: Obd2RefreshSender,
+    obd2_response_sender: Obd2ResponseSender,
 }
 
 // The dispatcher uses these macros in const expressions. Override defmt's
@@ -83,6 +92,7 @@ define_dispatch! {
         | Obd2PidTopic           | async    | dashboard_obd2_pid            |
         | Obd2PidErrorTopic      | async    | dashboard_obd2_pid_error      |
         | Obd2PidsRefreshedTopic | blocking | dashboard_obd2_pids_refreshed |
+        | Obd2ResponseTopic      | blocking | dashboard_obd2_response       |
     };
     topics_out: {
         list: protocol::TOPICS_OUT;
@@ -108,6 +118,10 @@ fn dashboard_obd2_pids_refreshed(context: &mut RpcContext, _header: VarHeader, (
     context.obd2_refresh_sender.send(());
 }
 
+fn dashboard_obd2_response(context: &mut RpcContext, _header: VarHeader, response: Obd2Frame, _tx: &RpcSender) {
+    context.obd2_response_sender.send(response);
+}
+
 async fn host_alive(_context: &mut RpcContext, _header: VarHeader, id: ControlId) {
     super::state::sender().send(super::state::DashboardEvent::EchoReply { id }).await.unwrap();
 }
@@ -123,6 +137,7 @@ pub fn init(uart: &DashboardUart, spawner: Spawner) -> (RpcServer, RpcSender) {
         car_event_sender: car_event_sender(),
         telemetry_update_pid_sender: telemetry_update_pid_sender(TelemetryPidSource::Dashboard),
         obd2_refresh_sender: obd2_refresh_sender(),
+        obd2_response_sender: obd2_response_sender(),
     };
     let dispatcher = RpcDispatcher::new(rpc_context, spawner.into());
     let key_kind = dispatcher.min_key_len();
@@ -150,19 +165,28 @@ async fn forward_radio(sender: RpcSender) {
         let mut tx_activity = activity::TX.subscribe();
         let mut rx_activity = activity::RX.subscribe();
         loop {
-            let event =
-                select4(super::state::ONLINE.wait(), rx.next_message(), tx_activity.next(), rx_activity.next()).await;
+            let event = select5(
+                super::state::ONLINE.wait(),
+                OBD2_REQUESTS.receive(),
+                rx.next_message(),
+                tx_activity.next(),
+                rx_activity.next(),
+            )
+            .await;
             seq = VarSeq::wrapping_add_negative(seq);
             let header = VarSeq::Seq4(seq);
             let result = match event {
-                Either4::First(_) => break,
-                Either4::Second(WaitResult::Lagged(count)) => {
+                Either5::First(_) => break,
+                Either5::Second(frame) => sender.publish::<Obd2RequestTopic>(header, &frame).await,
+                Either5::Third(WaitResult::Lagged(count)) => {
                     warn!("Dashboard missed {} radio frames", count);
                     continue;
                 }
-                Either4::Second(WaitResult::Message(frame)) => sender.publish::<RadioEventTopic>(header, &frame).await,
-                Either4::Third(active) => sender.publish::<RadioTxTopic>(header, &active).await,
-                Either4::Fourth(active) => sender.publish::<RadioRxTopic>(header, &active).await,
+                // Only the car state machine can delegate a CAN transaction.
+                Either5::Third(WaitResult::Message(RadioEvent::Obd2Frame(_))) => continue,
+                Either5::Third(WaitResult::Message(frame)) => sender.publish::<RadioEventTopic>(header, &frame).await,
+                Either5::Fourth(active) => sender.publish::<RadioTxTopic>(header, &active).await,
+                Either5::Fifth(active) => sender.publish::<RadioRxTopic>(header, &active).await,
             };
             if result.is_err() {
                 warn!("Dashboard radio publish failed");

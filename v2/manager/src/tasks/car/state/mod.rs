@@ -1,7 +1,7 @@
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel};
 use embassy_time::Instant;
 use hsmc::statechart;
-use types::{GnssFix, Modem, Pid, State};
+use types::{GnssFix, Modem, Obd2Frame, Pid, State};
 
 use crate::prelude::*;
 
@@ -26,6 +26,7 @@ pub enum CarEvent {
 
 pub struct CarContext {
     dashboard_event_sender: DashboardSender,
+    dashboard_obd2_request_sender: DashboardObd2RequestSender,
     eink_event_sender: EinkSender,
     obd2_event_sender: Obd2Sender,
     telemetry_event_sender: TelemetrySender,
@@ -40,6 +41,7 @@ statechart! {
         default(AwaitIgnition);
         during: receive_radio_event(radio_event_receiver);
         on(Radio(RadioEvent::Modem(Modem::GnssFix(fix: GnssFix)))) => update_rtc_time;
+        on(Radio(RadioEvent::Obd2Frame(frame: Obd2Frame))) => request_locally;
 
         state AwaitIgnition {
             on(IgnitionOff) => IgnitionOff;
@@ -60,6 +62,7 @@ statechart! {
         state IgnitionOn {
             entry: on_enter;
             exit: on_exit;
+            on(Radio(RadioEvent::Obd2Frame(frame: Obd2Frame))) => request_on_dashboard;
             on(IgnitionOff) => IgnitionOff;
         }
 
@@ -99,12 +102,25 @@ async fn receive_radio_event(rx: &mut RadioReceiver) -> CarEvent {
 }
 
 impl CarActions for CarActionContext<'_> {
+    async fn request_locally(&mut self, frame: Obd2Frame) {
+        // CAN polling sends events back to this machine. Never wait on a full queue here.
+        if self.obd2_event_sender.try_send(Obd2Event::Custom(frame)).is_err() {
+            warn!("Manager OBD2 request queue full");
+        }
+    }
+
     async fn update_rtc_time(&mut self, fix: GnssFix) {
         crate::rtc::set_rtc_time_utc(&fix);
     }
 }
 
 impl CarIgnitionOnActions for CarActionContext<'_> {
+    async fn request_on_dashboard(&mut self, frame: Obd2Frame) {
+        if self.dashboard_obd2_request_sender.try_send(frame).is_err() {
+            warn!("Dashboard OBD2 request queue full");
+        }
+    }
+
     async fn on_enter(&mut self) {
         crate::tasks::radio::keep_on(true);
         info!("ignition on enter");
@@ -115,6 +131,7 @@ impl CarIgnitionOnActions for CarActionContext<'_> {
     }
 
     async fn on_exit(&mut self) {
+        self.dashboard_obd2_request_sender.clear();
         self.last_ignition_on = Some(Instant::now());
     }
 }
@@ -132,6 +149,7 @@ pub async fn run() {
     info!("state task");
     let ctx = CarContext {
         dashboard_event_sender: dashboard_event_sender(),
+        dashboard_obd2_request_sender: dashboard_obd2_request_sender(),
         eink_event_sender: eink_event_sender(),
         obd2_event_sender: obd2_event_sender(),
         telemetry_event_sender: telemetry_event_sender(),

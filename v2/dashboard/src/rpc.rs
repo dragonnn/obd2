@@ -13,13 +13,15 @@ use postcard_rpc::host_client::{HostClient, HostErr, IoClosed, MultiSubRxError};
 use postcard_rpc::standard_icd::WireError;
 use protocol::{
     HostAliveEndpoint, HostProbeTopic, Obd2PidErrorTopic, Obd2PidTopic, Obd2PidsRefreshedTopic,
-    RadioEventTopic, RadioRxTopic, RadioTxTopic, ShutdownAckEndpoint, ShutdownRequestTopic,
+    Obd2RequestTopic, Obd2ResponseTopic, RadioEventTopic, RadioRxTopic, RadioTxTopic,
+    ShutdownAckEndpoint, ShutdownRequestTopic,
 };
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{Instant, sleep_until, timeout};
 use tracing::{debug, info, warn};
 use types::{Modem, RxFrame};
 
+use crate::can::obd2::{CustomRequest, Obd2Event};
 use crate::context::{AppContext, ModemBattery};
 use crate::shutdown::Action;
 
@@ -110,6 +112,7 @@ async fn serve(app_context: &AppContext) -> Result<(), Box<dyn Error>> {
 
     // Subscribe per connection so reconnects start with fresh readings.
     let result = tokio::select! {
+        result = custom_requests(&client, app_context) => result,
         result = answer(&client, app_context) => result,
         result = publish_pids(&client, app_context) => result.map_err(Into::into),
     };
@@ -119,6 +122,38 @@ async fn serve(app_context: &AppContext) -> Result<(), Box<dyn Error>> {
     app_context.radio_tx.send_replace(false);
     app_context.radio_rx.send_replace(false);
     result
+}
+
+// Keep answering probes and forwarding PID updates while a custom transaction
+// waits for the current polling cycle to finish on the shared CAN socket.
+async fn custom_requests(
+    client: &HostClient<WireError>,
+    app_context: &AppContext,
+) -> Result<(), Box<dyn Error>> {
+    let mut requests = client
+        .subscribe_multi::<Obd2RequestTopic>(SUBSCRIPTION_QUEUE)
+        .await?;
+    let mut seq = 0;
+    loop {
+        let Some(frame) = recv(requests.recv().await, "OBD2 request")? else {
+            continue;
+        };
+        let (reply, mut response) = mpsc::channel(1);
+        app_context
+            .obd2_pids_events
+            .send(Obd2Event::Custom(CustomRequest { frame, reply }))?;
+        // Allow a full driving cycle plus the request itself, even on a silent bus.
+        match timeout(Duration::from_secs(10), response.recv()).await {
+            Ok(Some(frame)) => {
+                seq = VarSeq::wrapping_add_negative(seq);
+                client
+                    .publish::<Obd2ResponseTopic>(VarSeq::Seq4(seq), &frame)
+                    .await?;
+            }
+            Ok(None) => {} // CAN task already logged the failure.
+            Err(_) => warn!("Timed out waiting for the OBD2 task"),
+        }
+    }
 }
 
 async fn publish_pids(
@@ -239,6 +274,73 @@ fn recv<T>(received: Result<T, MultiSubRxError>, what: &str) -> Result<Option<T>
             warn!(what, dropped, "Dropped stale UART RPC messages");
             Ok(None)
         }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn delegated_obd2_request_round_trips_over_rpc() {
+    use postcard_rpc::host_client::test_channels::new_from_channels;
+    use socketcan::{CanFrame, EmbeddedFrame, Id, StandardId};
+    use types::Obd2Frame;
+
+    let (to_manager, from_dashboard) = mpsc::channel(8);
+    let (to_dashboard, from_manager) = mpsc::channel(8);
+    let dashboard = new_from_channels(to_manager, from_manager, VarSeqKind::Seq4);
+    let manager = new_from_channels(to_dashboard, from_dashboard, VarSeqKind::Seq4);
+    let mut replies = manager
+        .subscribe_multi::<Obd2ResponseTopic>(8)
+        .await
+        .unwrap();
+    let (context, mut handles) = AppContext::new();
+    let exchange = async {
+        let frame = Obd2Frame {
+            pid: 0x7df,
+            data: vec![2, 1, 13],
+        };
+        manager
+            .publish::<Obd2RequestTopic>(VarSeq::Seq4(-1), &frame)
+            .await
+            .unwrap();
+        let Some(Obd2Event::Custom(request)) = handles.obd2_pids_events.recv().await else {
+            panic!("expected a custom CAN transaction");
+        };
+        let can = request.frame.request::<CanFrame>().unwrap();
+        assert_eq!(can.id(), Id::Standard(StandardId::new(frame.pid).unwrap()));
+        assert_eq!(can.data(), frame.data);
+        let data = [3, 0x41, 13, 42, 0, 0, 0, 0];
+        request
+            .reply
+            .send(request.frame.response(&data).unwrap())
+            .await
+            .unwrap();
+        let response = replies.recv().await.unwrap();
+        assert_eq!(response.pid, frame.pid);
+        assert_eq!(response.data, data);
+
+        let invalid = Obd2Frame {
+            pid: 0x7e0,
+            data: vec![0; 9],
+        };
+        manager
+            .publish::<Obd2RequestTopic>(VarSeq::Seq4(-2), &invalid)
+            .await
+            .unwrap();
+        let Some(Obd2Event::Custom(request)) = handles.obd2_pids_events.recv().await else {
+            panic!("expected the CAN task to receive the invalid request");
+        };
+        assert_eq!(request.frame, invalid);
+        let failure = request.frame.request::<CanFrame>().unwrap_err();
+        request.reply.send(failure).await.unwrap();
+        let response = replies.recv().await.unwrap();
+        assert_eq!(response.pid, invalid.pid);
+        assert!(response.data.is_empty());
+        assert!(context.obd2_pids.is_empty());
+        assert!(handles.obd2_pids_events.is_empty());
+    };
+    tokio::select! {
+        biased;
+        result = custom_requests(&dashboard, &context) => panic!("RPC stopped: {result:?}"),
+        result = timeout(Duration::from_secs(2), exchange) => result.unwrap(),
     }
 }
 

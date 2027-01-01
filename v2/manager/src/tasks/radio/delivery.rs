@@ -1,11 +1,14 @@
-use embassy_futures::join::join_array;
+use embassy_futures::{
+    join::join_array,
+    select::{Either, select},
+};
 use embassy_sync::{
     blocking_mutex::raw::CriticalSectionRawMutex,
     channel::{Channel, Sender},
     signal::Signal,
 };
 use embassy_time::{Duration, Instant, Timer, with_deadline};
-use types::{MessageId, TxFrame, TxMessage};
+use types::{MessageId, Obd2Frame, TxFrame, TxMessage};
 
 use super::{TRAFFIC_LISTEN, acks};
 
@@ -19,6 +22,22 @@ type Payload = heapless::Vec<u8, 512>;
 
 pub type RadioSender = Sender<'static, CriticalSectionRawMutex, TxFrame, MAX_PENDING>;
 static FRAMES: Channel<CriticalSectionRawMutex, TxFrame, MAX_PENDING> = Channel::new();
+// A telemetry flush can fill FRAMES. Keep CAN and UART responsive even then.
+static OBD2_RESPONSES: Channel<CriticalSectionRawMutex, Obd2Frame, MAX_PENDING> = Channel::new();
+
+pub struct Obd2ResponseSender(Sender<'static, CriticalSectionRawMutex, Obd2Frame, MAX_PENDING>);
+
+pub fn obd2_response_sender() -> Obd2ResponseSender {
+    Obd2ResponseSender(OBD2_RESPONSES.sender())
+}
+
+impl Obd2ResponseSender {
+    pub fn send(&self, response: Obd2Frame) {
+        if self.0.try_send(response).is_err() {
+            warn!("Radio OBD2 response queue full");
+        }
+    }
+}
 
 pub fn sender() -> RadioSender {
     FRAMES.sender()
@@ -81,13 +100,17 @@ impl Attempt {
 }
 
 pub(super) async fn run() {
-    // All workers share the task waker and drain the same FIFO of application frames.
+    // All workers share the task waker and drain the same queues.
     join_array(core::array::from_fn::<_, MAX_PENDING, _>(|i| worker(&COMPLETIONS[i]))).await;
 }
 
 async fn worker(completion: &'static Completion) {
     loop {
-        let message = TxMessage::new(FRAMES.receive().await);
+        let frame = match select(OBD2_RESPONSES.receive(), FRAMES.receive()).await {
+            Either::First(response) => TxFrame::Obd2Frame(response),
+            Either::Second(frame) => frame,
+        };
+        let message = TxMessage::new(frame);
         let id = message.id;
         let kind: &'static str = match &message.frame {
             TxFrame::State(state) => state.into(),

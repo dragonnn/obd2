@@ -17,95 +17,50 @@
 - [ ] Have the modem consume the receipt. Neither side should request or send an ACK for an ACK.
 - [ ] Test ID matching, duplicate deliveries, and prevention of ACK loops.
 
-### Current behavior
-
-[`RxMessage::new`](crates/types/src/lib.rs#L609) sets `ack` for every nonzero
-ID divisible by ten. Neither the manager nor the legacy dashboard acts on
-that flag. [`TxFrame`](crates/types/src/lib.rs#L342) has no reverse ACK variant.
-
-The [modem](modem/src/tasks/uarte.rs#L132) generates local ACKs for
-`TxMessage`s. The [manager](manager/src/tasks/radio/mod.rs#L257) records
-incoming `RxFrame::TxFrameAck` receipts and publishes other frames.
-
-In `../obd2-dashboard/src/tasks/ieee802154.rs`, lines 252–261 forward
-incoming messages without replying. Lines 487–502 wait for ACKs for
-outgoing messages.
-
+[`RxMessage::new`](crates/types/src/lib.rs#L642) sets `ack` for every nonzero
+ID divisible by ten. The [manager](manager/src/tasks/radio/mod.rs#L270)
+records `RxFrame::TxFrameAck` receipts and publishes other frames without
+checking that flag. [`TxFrame`](crates/types/src/lib.rs#L373) has no reverse
+ACK variant. The [modem](modem/src/tasks/uarte.rs#L139) generates local ACKs
+for outgoing messages that do not require a remote ACK.
 
 ## Missing functionality
 
-  Priority    Feature                         Current status
-━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  High        Charging screen                 Manager detects charging and collects data, but e-ink only displays Car: Charging.
-──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  High        Remote custom OBD2 requests     Legacy accepted RxFrame::Obd2Frame, executed the request and returned the response. No handler exists in the new combo.
-──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  Medium      Panic reporting                 Legacy persisted panic messages across resets and transmitted them over radio.
-──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  Medium      Wakeup reporting                Legacy reported timer, ignition pin and normal wakeup reasons.
-──────────  ──────────────────────────────  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  Low         OBD2 initialization LED         Legacy changed its blinking frequency after successful initialization.
+- [ ] **Medium** — Persist panic messages across resets and transmit them over radio.
+- [ ] **Medium** — Report timer, ignition pin and normal wakeups.
+- [ ] **Low** — Change the LED blink rate after successful OBD2 initialization.
 
-## Charging screen
+## Charging display differences
 
-This is the biggest missing visual feature. The legacy charging screen (../obd2-dashboard/src/tasks/lcd/charging.rs:87) displayed:
-
-• HV battery SOC, voltage, cell voltage and deviation
-• Minimum and maximum battery temperatures
-• Charging power in kW and DC current in A
-• AC input voltage and current
-• On-board charger temperature
-• Grid and charger icons with animated energy flow
-• Radio TX/RX activity
-
-The manager already collects these PIDs (manager/src/tasks/can/obd2/charging.rs). The missing piece is rendering them on e-ink (manager/src/tasks/eink/state.rs).
+- The [e-ink charging screen](manager/src/tasks/eink/widgets/charge.rs) uses a plug
+  and a static direction arrow. The [legacy screen](../obd2-dashboard/src/tasks/lcd/charging.rs)
+  showed grid and charger icons with animated energy flow.
+- The [e-ink status row](manager/src/tasks/eink/state.rs#L214) shows radio sync
+  status. The legacy screen indicated TX and RX activity separately.
 
 ## Driving display differences
 
-  Reading                Legacy                  New
-━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  Speed                  OBD speed +10%          Raw OBD speed
-─────────────────────  ──────────────────────  ───────────────────────────────────
-  Clutch temperatures    Individual C1 and C2    Average ± deviation
-─────────────────────  ──────────────────────  ───────────────────────────────────
-  Auxiliary voltage      BMS                     ICU1 SMK, updated every 5 seconds
-─────────────────────  ──────────────────────  ───────────────────────────────────
-  Battery SOC            One decimal             Whole percentage
-─────────────────────  ──────────────────────  ───────────────────────────────────
-  Battery temperature    Min/max                 Average ± deviation
-─────────────────────  ──────────────────────  ───────────────────────────────────
-  Electric power         Two decimals            One decimal
-─────────────────────  ──────────────────────  ───────────────────────────────────
-  Unknown gear           U                       P
-─────────────────────  ──────────────────────  ───────────────────────────────────
-  Park/neutral           PN                      P
-─────────────────────  ──────────────────────  ───────────────────────────────────
-  GPS activity           250 ms                  5 seconds
+| Reading | Legacy | Current |
+| --- | --- | --- |
+| Speed | OBD speed +10% | Raw OBD speed |
+| Clutch temperatures | Individual C1 and C2 | Average ± deviation |
+| Auxiliary voltage | BMS | ICU1 SMK, updated every 5 seconds |
+| Battery SOC | One decimal | Whole percentage |
+| Battery temperature | Min/max | Average ± deviation |
+| Electric power | Two decimals | One decimal |
+| Unknown gear | U | P |
+| Park/neutral | PN | P |
+| GPS activity | 250 ms | 5 seconds |
 
-The relevant mappings are in legacy main.rs (../obd2-dashboard/src/tasks/lcd/main.rs:93) and new ui.rs (dashboard/src/ui.rs#L165).
+Compare the [legacy display](../obd2-dashboard/src/tasks/lcd/main.rs#L93)
+with the [dashboard mappings](dashboard/src/ui.rs#L339).
 
 ## Potential regressions
 
-Two things particularly stand out.
-
-• Debug mode interrupts normal polling. The new dashboard exclusively polls the selected PID while debugging. Legacy continued collecting the entire driving set.
-• Shorter charging detection window. Legacy entered CheckCharging immediately after driving, then waited another 60 seconds when closed. The new manager enters IgnitionOff directly and can stop polling after just 10 seconds
-  (manager/src/tasks/car/state/ignition_off.rs#L69) when closed.
-
-## Already covered
-
-• All 13 driving, 7 charging and 5 parked PID requests
-• Battery, motors, RPM, energy flow, fuel consumption and coolant
-• Humidity, compressor status and evaporator temperature
-• Radio activity and GPS
-• Logs, PID debugging, screen brightness and restart controls
-• Adaptive 5/15/30/60-minute parked polling intervals
-• Charging detection and temperature telemetry
-• Failed PID requests clear the reading and debug card and queue an Obd2PidError report
-• Explicit modem disconnect after the final shutdown telemetry
-
-The old standalone AC page was essentially an unfinished snowflake icon. I wouldn't count that as a meaningful loss.
-
-My recommended order would be charging information on e-ink, stale reading handling, then panic and wakeup reporting.
-
-This was a source-level audit. I haven't tested either implementation against the car, and no files were changed.
+- [Debug mode](dashboard/src/can/obd2/debug.rs) polls only the selected PID.
+  The legacy dashboard continued polling the full driving set.
+- After driving, the [manager](manager/src/tasks/car/state/mod.rs) enters
+  `IgnitionOff` directly. With the car closed and a successful OBD2 loop,
+  [polling can stop after 10 seconds](manager/src/tasks/car/state/ignition_off.rs#L74).
+  The legacy dashboard entered `CheckCharging` immediately and waited another
+  60 seconds when closed.

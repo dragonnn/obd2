@@ -22,7 +22,7 @@ use socketcan::{EmbeddedFrame, SocketOptions};
 use strum::IntoEnumIterator;
 use types::PidError;
 use types::pids::PidTrait;
-use types::{Pid, PidKind};
+use types::{Obd2Frame, Pid, PidKind};
 
 mod charging;
 mod debug;
@@ -236,6 +236,13 @@ impl IntoEnumIterator for Obd2PidSets {
 #[derive(Debug, Clone)]
 pub enum Obd2Event {
     SelectSet(Obd2PidSets),
+    Custom(CustomRequest),
+}
+
+#[derive(Debug, Clone)]
+pub struct CustomRequest {
+    pub frame: Obd2Frame,
+    pub reply: mpsc::Sender<Obd2Frame>,
 }
 
 pub struct Obd2Context {
@@ -265,6 +272,7 @@ statechart! {
         on(SelectSet(Obd2PidSets::Charging)) => Charging;
         on(SelectSet(Obd2PidSets::None)) => Sleep;
         on(SelectSet(Obd2PidSets::Debug(_))) => Debug;
+        on(Custom(request: CustomRequest)) => custom;
 
         state Sleep {
             entry: on_enter;
@@ -284,6 +292,39 @@ statechart! {
             local: debug::DebugContext;
             entry: on_enter;
             on(every Duration::from_secs(1)) => read;
+        }
+    }
+}
+
+impl Obd2StateActions for Obd2StateActionContext<'_> {
+    async fn custom(&mut self, request: CustomRequest) {
+        let CustomRequest { frame, reply } = request;
+        // A UART reconnect or timeout can invalidate work queued while can0 was down.
+        if reply.is_closed() {
+            return;
+        }
+        let can_frame = match frame.request() {
+            Ok(request) => request,
+            Err(response) => {
+                error!(
+                    pid = frame.pid,
+                    len = frame.data.len(),
+                    "Invalid OBD2 request"
+                );
+                let _ = reply.try_send(response);
+                return;
+            }
+        };
+        let read = self.obd2.request(&can_frame, None);
+        match tokio::time::timeout(Obd2Frame::REQUEST_TIMEOUT, read).await {
+            Ok(Ok(data)) => match frame.response(data) {
+                Some(response) => {
+                    let _ = reply.try_send(response);
+                }
+                None => warn!(len = data.len(), "OBD2 response too large"),
+            },
+            Ok(Err(error)) => warn!(pid = frame.pid, %error, "OBD2 request failed"),
+            Err(_) => warn!(pid = frame.pid, "OBD2 request timed out"),
         }
     }
 }
