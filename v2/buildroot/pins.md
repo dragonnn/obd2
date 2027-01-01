@@ -104,6 +104,12 @@ line through R12 (1 kΩ). CS1 (pin 21) selects the Linux device
 SW1 pins 1–2 enable both channels of U12 for [on-board flashing](README.md#flash-the-nrf52840-manager-from-the-lyra).
 Select pins 2–3 to isolate the Lyra when using an external SWD probe on J3.
 
+For [GPIO control](README.md#gpio-controlled-carrier), leave SW1 off the PCB
+and wire U1 pin 26 (`GPIO0_B1`, `/dev/gpiochip0` offset 9) to SW1 pad 2
+(`SWD_LYRA_EN`). Pin 26 is unconnected on the stock carrier. R11 (22 kΩ)
+pulls the enable line low when the GPIO is high impedance. Keep pads 1 and
+3 isolated from pad 2.
+
 ## Source of truth
 
 The assignments come from the selected board device tree and its CO6300 include:

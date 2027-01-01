@@ -48,7 +48,7 @@ build_obd2_binary() {
     test -s "$project_dir/sdk/obd2.sqfs"
 }
 
-# SSH deployment target for the obd2-ssh action. The defaults match the key
+# SSH deployment target for obd2-ssh and nrf-ssh. The defaults match the key
 # installed by the rootfs overlay. Override with LYRA_SSH_HOST, LYRA_SSH_USER
 # or LYRA_SSH_KEY.
 lyra_ssh_host=${LYRA_SSH_HOST:-192.168.90.115}
@@ -101,7 +101,7 @@ action=${1:-shell}
 shift || true
 
 case "$action" in
-    image|download) ;;
+    image|download|nrf-ssh) ;;
     prepare)
         if [[ ! -x "$project_dir/sdk/.repo/repo/repo" ]]; then
             echo "Packed SDK not found (expected sdk/.repo/repo/repo)." >&2
@@ -156,6 +156,55 @@ case "$action" in
         trap 'rm -rf -- "$staging"' EXIT
         python3 "$project_dir/device/obd2/verify.py" "$project_dir" --stage "$staging"
         "$flash_tool" uf "$staging/update.img"
+        ;;
+    nrf-ssh)
+        if (( $# )); then
+            echo "Usage: $0 nrf-ssh" >&2
+            exit 2
+        fi
+        # nRF52840 SWDCLK is specified up to 8 MHz. probe-rs takes kHz.
+        speed=${LYRA_NRF_SPEED_KHZ:-8000}
+        if [[ ! "$speed" =~ ^[1-9][0-9]{2,3}$ ]] || (( speed < 125 || speed > 8000 )); then
+            echo "LYRA_NRF_SPEED_KHZ must be an integer from 125 to 8000." >&2
+            exit 2
+        fi
+        target="$lyra_ssh_user@$lyra_ssh_host"
+        remote=(ssh "${lyra_ssh_opts[@]}" "$target")
+        "${remote[@]}" sh -s <<'CHECK'
+command -v nrf-probe >/dev/null || { echo "Install Lyra firmware with nrf-probe first." >&2; exit 1; }
+mountpoint -q "$(readlink -f /sdcard)" || { echo "Lyra SD card is not mounted." >&2; exit 1; }
+CHECK
+
+        # Build from the manager directory to pick up its pinned Rust toolchain
+        # and .cargo/config.toml. No Rockchip SDK or Docker is needed.
+        manager="$project_dir/../manager"
+        target_dir=${CARGO_TARGET_DIR:-"$manager/target"}
+        [[ "$target_dir" = /* ]] || target_dir="$PWD/$target_dir"
+        (cd "$manager" && cargo build --locked --release --bin manager \
+            --target thumbv7em-none-eabi --target-dir "$target_dir")
+        image="$target_dir/thumbv7em-none-eabi/release/manager"
+        digest=$(sha256sum < "$image")
+
+        upload=$("${remote[@]}" mktemp /sdcard/.manager-XXXXXX)
+        [[ "$upload" =~ ^/sdcard/\.manager-[a-zA-Z0-9]{6}$ ]] || {
+            echo "Unexpected temporary upload path: $upload" >&2
+            exit 1
+        }
+        trap '"${remote[@]}" rm -f "$upload" || true' EXIT
+        scp "${lyra_ssh_opts[@]}" "$image" "$target:$upload"
+        # probe-rs draws progress on a terminal. Keep the script out of the
+        # PTY's input stream and avoid terminal control codes in redirected logs.
+        tty_opts=()
+        if [[ -t 2 ]]; then
+            tty_opts=(-tt)
+        fi
+        echo "Flashing nRF52840 at $speed kHz. Once RTT logs start, press Ctrl+C to detach." >&2
+        ssh "${lyra_ssh_opts[@]}" "${tty_opts[@]}" "$target" \
+            "echo '${digest%% *}  $upload' | sha256sum -c - &&
+             nrf-probe run --speed $speed --verify --rtt-channel-mode no-block-skip '$upload' &&
+             mv -f '$upload' /sdcard/manager.elf"
+        trap - EXIT
+        echo "RTT session ended. Saved $target:/sdcard/manager.elf"
         ;;
     obd2|obd2-ssh)
         if [[ "$action" == obd2 ]]; then
@@ -380,7 +429,7 @@ case "$action" in
         exec docker compose -f "$project_dir/compose.yaml" run --rm lyra-sdk bash
         ;;
     *)
-        echo "Usage: $0 {image|download|download-cache|prepare|sync-sources|lunch|build|obd2|obd2-ssh|clean|flash|rootfs|kernel|uboot|firmware|buildroot-config|shell}" >&2
+        echo "Usage: $0 {image|download|download-cache|prepare|sync-sources|lunch|build|obd2|obd2-ssh|nrf-ssh|clean|flash|rootfs|kernel|uboot|firmware|buildroot-config|shell}" >&2
         exit 2
         ;;
 esac

@@ -103,6 +103,10 @@ fi
         "$root/etc/init.d/S15obd2-dashboard"
     "${FB_TEST_CC:?missing Buildroot compiler}" ${TARGET_CFLAGS:-} ${TARGET_LDFLAGS:-} \
         -Os -Wall -Wextra /project/device/obd2/obd2-slot.c -o "$root/usr/sbin/obd2-slot" -lz
+    if grep -q '^BR2_PACKAGE_PROBE_RS=y$' "${BR2_CONFIG:-$TARGET_DIR/../.config}"; then
+        "$FB_TEST_CC" ${TARGET_CFLAGS:-} ${TARGET_LDFLAGS:-} \
+            -Os -Wall -Wextra /project/device/nrf-probe.c -o "$root/usr/bin/nrf-probe"
+    fi
 
     # The SDK packer maps both app_a and app_b to the same factory image.
     PATH="$HOST_DIR/bin:$PATH" python3 /project/device/obd2/mkimage.py --factory \

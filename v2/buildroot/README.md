@@ -53,11 +53,65 @@ Generated images appear in `sdk/rockdev/` (normally a symlink to
 
 The rootfs includes [probe-rs 0.32.0](https://github.com/probe-rs/probe-rs/releases/tag/v0.32.0).
 Its Linux driver uses [SPI1 for SWD](pins.md#spi1-and-nrf52840-programming).
-Disconnect any external probe from J3 and set SW1 to connect pins 1 and 2
-(`SWD_LYRA_EN` high). Leave the switch in that position through verification.
+Disconnect any external probe from J3 before using the Lyra as a probe.
+
+### GPIO-controlled carrier
+
+With power off, connect Lyra pin 26 to SW1 pad 2. Keep R11 installed.
+**Leave SW1 unpopulated and remove any solder bridge across its pads.**
+The switch or a bridge could short the GPIO output to 3.3 V or ground.
+
+To build, flash and follow the manager's live logs over Wi-Fi, run
+
+```sh
+./lyra-build nrf-ssh
+```
+
+This uses the same `LYRA_SSH_HOST`, `LYRA_SSH_USER` and `LYRA_SSH_KEY`
+settings as `obd2-ssh`. The host needs Rust with the toolchain pinned in
+`../manager/rust-toolchain.toml`. The Lyra needs a mounted SD card and
+`nrf-probe`. The command builds the release ELF, uploads it to a temporary
+file on `/sdcard` and checks its SHA-256. It then uses `nrf-probe run --verify`
+to program, verify and start the nRF52840, streaming decoded defmt logs
+over RTT. If the RTT buffer fills, the manager skips messages so it can
+continue running.
+
+Once logs appear, press **Ctrl+C** to detach. SWD stays enabled throughout
+the session. On a clean exit, the wrapper disables SWD and the script saves
+the ELF as `/sdcard/manager.elf`. The Lyra dashboard slots are unchanged.
+
+In a terminal, `nrf-ssh` shows live erase, programming and verification
+progress. It requests **8000 kHz**, the [nRF52840 SWDCLK maximum](https://devzone.nordicsemi.com/cfs-file/__key/communityserver-discussions-components-files/4/nRF52840_5F00_PS_5F00_v1.8.pdf#page=56).
+With the Lyra's 187.5 MHz SPI1 clock, the Rockchip driver rounds the
+divisor up to 24 for an effective 7.8125 MHz. For a slower connection,
+set `LYRA_NRF_SPEED_KHZ` to an integer from 125 through 8000.
+
+```sh
+LYRA_NRF_SPEED_KHZ=4000 ./lyra-build nrf-ssh
+```
+
+### Manual GPIO-controlled flashing
+
+Run `nrf-probe info` on the Lyra as root. Look for `Detected chip: nRF52840_xxAA`.
+For a slower diagnostic run, use `nrf-probe info --verbose --speed 500`.
+`nrf-probe list` lists probes without changing the GPIO.
 
 Copy the manager ELF from `../manager/target/thumbv7em-none-eabi/release/manager`
-to `/tmp/manager` on the Lyra. Run these commands on the Lyra as root.
+to `/tmp/manager` on the Lyra. To program, verify and restart the manager, run
+
+```sh
+nrf-probe download --verify --reset /tmp/manager
+```
+
+`nrf-probe` holds GPIO0_B1 high while probe-rs uses SPI1 at 1000 kHz by
+default. It forwards interrupts and drives the line low when probe-rs exits,
+including on failure. Use Ctrl+C to stop it. Killing the wrapper with
+`SIGKILL` can leave the line high.
+
+### Carrier with a physical switch
+
+On an unmodified board, set SW1 to connect pins 1 and 2 and use probe-rs
+directly. Leave the switch in that position through verification.
 
 ```sh
 probe-rs list
@@ -68,7 +122,7 @@ probe-rs download --probe 0:0:/dev/spidev1.1 --protocol swd --speed 1000 \
 
 `list` shows the local SPI port via the `/dev/spidev_swd_nrf` udev link
 even when SW1 is off. Check that `info` can reach the nRF before running
-`download`, which writes the manager firmware, verifies it and resets U2.
+`download`. Switch back to pins 2 and 3 when finished.
 
 ## Dashboard updates on SPI NAND
 
