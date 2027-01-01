@@ -262,6 +262,84 @@ the patch, a 60 s idle run averaged 75 host interrupts per second, 14.9%
 CPU0 sleep time and 912 mW at the supply. The main benefit is fewer CPU
 wakeups. The power readings showed no clear saving.
 
+### Disconnected USB gadget
+
+The ADB gadget keeps the OTG controller clocks and PHY active even when
+the USB cable is disconnected. Detaching the gadget through configfs
+suspended the OTG PHY and stopped its two bus clocks. Wi-Fi continued
+to use the other port. At 14 V, ten paired comparisons gave a median
+saving of 5 mW. The results varied from a 13 mW increase to a 57 mW
+decrease, including a power spike shortly after boot. The image keeps
+ADB available because detaching the gadget also prevents connecting
+over USB until it is bound again.
+
+### SPI1 autosuspend
+
+The [Rockchip SPI fix](patches/lyra-spi-autosuspend.patch) uses the driver's
+500 ms default when the device tree omits `rockchip,autosuspend-delay-ms`.
+The original driver could pass an uninitialized negative delay to runtime
+power management and leave both SPI1 clocks enabled indefinitely. This
+controller serves `/dev/spidev1.1`. SPI NAND uses a separate controller.
+
+On an idle board, check for `500`, `auto`, `suspended` and two zero clock
+enable counts with the following commands.
+
+```sh
+cd /sys/bus/platform/devices/ff130000.spi/power
+cat autosuspend_delay_ms control runtime_status
+cd /sys/kernel/debug/clk
+cat clk_spi1/clk_enable_count pclk_spi1/clk_enable_count
+```
+
+Four paired comparisons at 14 V with Wi-Fi and the dashboard running at
+brightness 104 averaged 927.2 mW with SPI1 forced on and 925.8 mW with
+autosuspend. That difference is one 0.1 mA step on the supply meter.
+
+### DDR idle settings
+
+The RK3506B v1.04 loader requests DDR3 at 750 MHz with automatic
+self-refresh and power-down delays of `sr_idle=93` and `pd_idle=13`.
+These are loader parameters. The SDK's Rockchip DMC driver has no RK3506
+match, so Linux exposes no corresponding devfreq control on this board.
+To inspect the generated loader without modifying it, run from the
+project directory after syncing the SDK.
+
+```sh
+params=$(mktemp)
+sdk/rkbin/tools/ddrbin_tool rk3506 -g "$params" \
+    sdk/rkbin/bin/rk35/rk3506b_ddr_750MHz_v1.04-no-uart.bin
+grep -E '^(ddr3_freq|sr_idle|pd_idle)=' "$params"
+rm -f "$params"
+```
+
+### Clock tests with live CAN traffic
+
+The Korad measured the whole setup at 14 V with USB disconnected, Wi-Fi
+connected, the dashboard running at brightness 104 and both CAN buses
+at 500 kbit/s. Each round included a reference window with three cores,
+`ondemand` sampling every 10 ms and a 1200 MHz limit. Reference power
+averaged about 936 mW.
+
+Taking cores offline increased power in every round. Two online cores
+added 17 mW on average across six rounds and one core added 21 mW
+across four. In a separate timer test, the 95th percentile wake delay
+rose from about 0.28 ms to 3.8 ms with one core. Changing the sampling
+period to 40 ms added about 1.5 mW over four rounds. A 750 MHz cap saved
+about 1 mW over ten rounds. Both tuning results varied in direction.
+
+Reducing the display bus clock (`aclk_vop`) from 294.912 MHz to 147.456
+or 98.304 MHz changed average draw by +0.8 and −1.7 mW respectively.
+Results varied in both directions across six rounds. The panel pixel
+clock stayed at 15.957 MHz and DRM reported 51.008 Hz at all three rates.
+
+Keep both CAN clocks at 300 MHz. During a live switch to 100 MHz,
+CAN1 received only 38 frames in four seconds instead of about 360,
+even though the reported bitrate and sample point were unchanged and
+error counters stayed at zero. Restoring the clocks stalled in
+`napi_disable()` and required an emergency reboot. The test did not
+isolate the clock rate from the driver's close and reopen sequence
+or produce a usable power measurement.
+
 ## Wi-Fi power saving
 
 The dashboard loads `aic8800_fdrv` with basic power saving on (`ps_on=1`).

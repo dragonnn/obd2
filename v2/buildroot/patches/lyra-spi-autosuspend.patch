@@ -1,0 +1,19 @@
+Subject: [PATCH] spi: rockchip: use the default autosuspend delay on read failure
+
+An absent rockchip,autosuspend-delay-ms leaves val uninitialized. Passing
+a negative delay to runtime PM keeps the idle SPI controller clocked.
+Fall back to the existing 500 ms default on a failed read or zero value.
+
+--- kernel-6.1/drivers/spi/spi-rockchip.c
++++ kernel-6.1/drivers/spi/spi-rockchip.c
+@@ -1116,8 +1116,8 @@
+ 	if (quirks_cfg)
+ 		rs->max_baud_div_in_cpha = quirks_cfg->max_baud_div_in_cpha;
+ 
+-	device_property_read_u32(&pdev->dev, "rockchip,autosuspend-delay-ms", &val);
+-	if (val <= 0)
++	if (device_property_read_u32(&pdev->dev, "rockchip,autosuspend-delay-ms",
++				     &val) || !val)
+ 		val = ROCKCHIP_AUTOSUSPEND_TIMEOUT;
+ 	pm_runtime_set_autosuspend_delay(&pdev->dev, val);
+ 	pm_runtime_use_autosuspend(&pdev->dev);
