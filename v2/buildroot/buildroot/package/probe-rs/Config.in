@@ -1,0 +1,9 @@
+config BR2_PACKAGE_PROBE_RS
+	bool "probe-rs"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_RUSTC
+	help
+	  Flash and debug microcontrollers with the probe-rs CLI.
+	  Includes the Linux spidev SWD driver.
+
+	  https://probe.rs

@@ -1,0 +1,4 @@
+# Locally calculated after Buildroot's Cargo vendoring
+sha256  70324318e1a46a1671a53cd09a0a10384f1a313524219b56a8c7bc00232f94d2  probe-rs-0.32.0.tar.gz
+sha256  e9ac8b0c948a4c685b8280dd1a40dbd16bca3a089c9499f123a178725da1a411  LICENSE-MIT
+sha256  c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  LICENSE-APACHE

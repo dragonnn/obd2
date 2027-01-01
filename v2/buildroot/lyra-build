@@ -237,6 +237,10 @@ case "$action" in
                 rm -rf buildroot/output/rockchip_rk3506_luckfox/build/android-adbd-*
                 grep -q "source \"package/fish/Config.in\"" buildroot/package/Config.in || \
                     sed -i "/source \"package\\/sed\\/Config.in\"/i source \"package/fish/Config.in\"" buildroot/package/Config.in
+                install -D -m 0644 -t buildroot/package/probe-rs \
+                    /project/buildroot/package/probe-rs/{Config.in,probe-rs.mk,probe-rs.hash}
+                grep -q "source \"package/probe-rs/Config.in\"" buildroot/package/Config.in || \
+                    sed -i "/source \"package\\/sed\\/Config.in\"/i source \"package/probe-rs/Config.in\"" buildroot/package/Config.in
                 install -D /project/device/rockchip/.chips/rk3506/luckfox_lyra_zero-w_buildroot_spinand_defconfig device/rockchip/.chips/rk3506/luckfox_lyra_zero-w_buildroot_spinand_defconfig
                 install -D /project/device/rockchip/.chips/rk3506/parameter-lyra-spinand.txt device/rockchip/.chips/rk3506/parameter-lyra-spinand.txt
                 bash /project/device/u-boot/sync-boot-uart.sh
@@ -302,6 +306,10 @@ case "$action" in
                 rm -rf buildroot/output/rockchip_rk3506_luckfox/build/android-adbd-*
                 grep -q "source \"package/fish/Config.in\"" buildroot/package/Config.in || \
                     sed -i "/source \"package\\/sed\\/Config.in\"/i source \"package/fish/Config.in\"" buildroot/package/Config.in
+                install -D -m 0644 -t buildroot/package/probe-rs \
+                    /project/buildroot/package/probe-rs/{Config.in,probe-rs.mk,probe-rs.hash}
+                grep -q "source \"package/probe-rs/Config.in\"" buildroot/package/Config.in || \
+                    sed -i "/source \"package\\/sed\\/Config.in\"/i source \"package/probe-rs/Config.in\"" buildroot/package/Config.in
                 install -D /project/device/rockchip/.chips/rk3506/luckfox_lyra_zero-w_buildroot_spinand_defconfig device/rockchip/.chips/rk3506/luckfox_lyra_zero-w_buildroot_spinand_defconfig
                 install -D /project/device/rockchip/.chips/rk3506/parameter-lyra-spinand.txt device/rockchip/.chips/rk3506/parameter-lyra-spinand.txt
                 bash /project/device/u-boot/sync-boot-uart.sh

@@ -49,6 +49,27 @@ Generated images appear in `sdk/rockdev/` (normally a symlink to
 `./lyra-build buildroot-config`; partial targets include `rootfs`, `kernel`,
 `uboot`, and `firmware`.
 
+## Flash the nRF52840 manager from the Lyra
+
+The rootfs includes [probe-rs 0.32.0](https://github.com/probe-rs/probe-rs/releases/tag/v0.32.0).
+Its Linux driver uses [SPI1 for SWD](pins.md#spi1-and-nrf52840-programming).
+Disconnect any external probe from J3 and set SW1 to connect pins 1 and 2
+(`SWD_LYRA_EN` high). Leave the switch in that position through verification.
+
+Copy the manager ELF from `../manager/target/thumbv7em-none-eabi/release/manager`
+to `/tmp/manager` on the Lyra. Run these commands on the Lyra as root.
+
+```sh
+probe-rs list
+probe-rs info --probe 0:0:/dev/spidev1.1 --protocol swd --speed 1000
+probe-rs download --probe 0:0:/dev/spidev1.1 --protocol swd --speed 1000 \
+    --chip nRF52840_xxAA --verify --reset /tmp/manager
+```
+
+`list` shows the local SPI port via the `/dev/spidev_swd_nrf` udev link
+even when SW1 is off. Check that `info` can reach the nRF before running
+`download`, which writes the manager firmware, verifies it and resets U2.
+
 ## Dashboard updates on SPI NAND
 
 The first migration requires a full firmware flash over USB-C. With the Lyra

@@ -1,0 +1,2 @@
+# Only advertise the carrier's nRF52840 SWD port to probe-rs.
+SUBSYSTEM=="spidev", KERNEL=="spidev1.1", SYMLINK+="spidev_swd_nrf"

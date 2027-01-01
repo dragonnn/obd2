@@ -92,11 +92,17 @@ use DMA1 to leave DMA0 capacity for SPI1 and both UARTs. UART0's fixed TX and RX
 pins (8 and 10) carry CAN receive signals. The DDR loader, SPL, U-Boot, and Linux
 disable the UART0 console and initialization to keep these pins available for CAN.
 
-SPI1 is enabled as a controller with chip select 1. Its userspace device is
-`/dev/spidev1.1` (10 MHz maximum configured in the device tree). Connect
-`SPI1_SCLK` to the peripheral clock, `SPI1_MOSI` to its input, `SPI1_MISO` to
-its output, and `SPI1_CS1` to its active-low select. Use a common ground and
-3.3 V logic.
+## SPI1 and nRF52840 programming
+
+The [carrier schematic](../../pcb/LUCKFOX-LYRA-ZEROW/LUCKFOX-LYRA-ZEROW.kicad_sch)
+routes SPI1 through U12 (74LVC2G66) to the nRF52840 (U2). SCLK (pin 19)
+drives SWDCLK. MISO (pin 18) reads SWDIO and MOSI (pin 22) drives the same
+line through R12 (1 kΩ). CS1 (pin 21) selects the Linux device
+`/dev/spidev1.1` but has no connection to U2. The device tree limits SPI1 to
+10 MHz. Start with 1 MHz for SWD.
+
+SW1 pins 1–2 enable both channels of U12 for [on-board flashing](README.md#flash-the-nrf52840-manager-from-the-lyra).
+Select pins 2–3 to isolate the Lyra when using an external SWD probe on J3.
 
 ## Source of truth
 
