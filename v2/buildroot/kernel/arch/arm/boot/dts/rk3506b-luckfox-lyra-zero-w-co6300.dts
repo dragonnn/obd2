@@ -7,9 +7,89 @@
 
 #include "rk3506-luckfox-lyra-co6300.dtsi"
 
+/*
+ * The Lyra has no Linux-controlled CPU voltage supply. Model CPU_DVDD
+ * at its nominal voltage and drop the SDK's circular supply reference.
+ */
+&vdd_cpu {
+	/delete-property/ vin-supply;
+	regulator-min-microvolt = <900000>;
+	regulator-max-microvolt = <900000>;
+};
+
+/*
+ * Replace the adjustable-voltage table, including its 1608 MHz PVTM
+ * calibration. Keep the boot clock as the ceiling. The two lower rates
+ * are V0PLL / 2 and GPLL / 2 on this board.
+ */
+/delete-node/ &cpu0_opp_table;
+
+&cpu0 {
+	cpu-idle-states = <&cpu_sleep>;
+};
+
+&cpu1 {
+	cpu-idle-states = <&cpu_sleep>;
+};
+
+&cpu2 {
+	cpu-idle-states = <&cpu_sleep>;
+};
+
 / {
 	model = "Luckfox Lyra Zero W with CO6300 AMOLED";
 	compatible = "rockchip,rk3506g-demo-display-control", "rockchip,rk3506";
+
+	cpus {
+		idle-states {
+			entry-method = "psci";
+
+			cpu_sleep: cpu-sleep {
+				compatible = "arm,idle-state";
+				local-timer-stop;
+				/* Original PSCI format, CPU level, power down. */
+				arm,psci-suspend-param = <0x10000>;
+				entry-latency-us = <120>;
+				exit-latency-us = <250>;
+				/* Keep the TEO shallow-state midpoint above one 300 Hz tick. */
+				min-residency-us = <8000>;
+			};
+		};
+	};
+
+	cpu0_opp_table: cpu0-opp-table {
+		compatible = "operating-points-v2";
+		opp-shared;
+		nvmem-cells = <&cpu_leakage>;
+		nvmem-cell-names = "leakage";
+		rockchip,temp-hysteresis = <5000>;
+		rockchip,temp-freq-table = <85000 1008000>, <100000 589824>;
+
+		opp-589824000 {
+			opp-hz = /bits/ 64 <589824000>;
+			opp-microvolt = <900000>;
+			clock-latency-ns = <40000>;
+			opp-suspend;
+		};
+
+		opp-750000000 {
+			opp-hz = /bits/ 64 <750000000>;
+			opp-microvolt = <900000>;
+			clock-latency-ns = <40000>;
+		};
+
+		opp-1008000000 {
+			opp-hz = /bits/ 64 <1008000000>;
+			opp-microvolt = <900000>;
+			clock-latency-ns = <40000>;
+		};
+
+		opp-1200000000 {
+			opp-hz = /bits/ 64 <1200000000>;
+			opp-microvolt = <900000>;
+			clock-latency-ns = <40000>;
+		};
+	};
 
 	chosen {
 		bootargs = "console=ttynull root=/dev/mtdblock2 rootfstype=squashfs ro rootwait";

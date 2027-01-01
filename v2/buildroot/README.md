@@ -161,6 +161,117 @@ The SDK tree is bind-mounted into the container, so builds persist on the host
 and files are created with the current user's UID/GID. Expect the SDK and build
 outputs to consume substantial disk space.
 
+## CPU frequency scaling
+
+The [Zero W device tree](kernel/arch/arm/boot/dts/rk3506b-luckfox-lyra-zero-w-co6300.dts)
+uses one shared CPUFreq policy for all three Cortex-A7 cores. The default
+`ondemand` governor selects 589.824, 750, 1008 or 1200 MHz. The two lower
+rates match the board's V0PLL and GPLL divided by two. The Rockchip thermal
+monitor is configured to cap the CPU at 1008 MHz above 85 °C and 589.824 MHz
+above 100 °C.
+
+The SDK declares a fixed CPU supply with conflicting voltage limits and
+lists the supply as its own input. Linux rejects it and CPUFreq fails to
+start. The board override uses the nominal 0.90 V CPU_DVDD value from
+[RK3506B Table 3-2](https://files.luckfox.com/wiki/Luckfox/RK3506/PDF/Rockchip%20RK3506B%20Datasheet%20V1.0-20240816.pdf#page=45)
+for every operating point. This is a software description of a fixed
+supply. It neither measures nor changes the rail voltage. The override
+omits the SDK's 1608 MHz voltage calibration and caps the clock at the
+original boot rate.
+
+To check the governor and clock rates over SSH, run the following commands.
+CPUFreq reports frequencies in kHz.
+
+```sh
+cd /sys/devices/system/cpu/cpufreq/policy0
+cat scaling_governor scaling_available_frequencies cpuinfo_cur_freq
+```
+
+SSH activity can wake the CPU. To sample the idle clock, wait on the
+board before reading it. The debug clock reports Hz.
+
+```sh
+sleep 2
+cat /sys/kernel/debug/clk/armclk/clk_rate
+```
+
+With the dashboard and Wi-Fi running, brightness set to 83 and the Lyra USB
+cable disconnected, the Korad measured 909 mW at a fixed 1200 MHz and
+904 mW with `ondemand` at the 14 V input. Four paired idle tests showed
+savings of 2.6–7.9 mW, averaging 4.3 mW (about 0.5%). These figures cover
+the whole setup and vary with background activity.
+
+## Per-core idle
+
+The Zero W uses the PSCI idle driver with two states per CPU. WFI waits
+for an interrupt. `cpu-sleep` requests CPU-level power down through the
+RK3506 firmware. Linux uses a broadcast timer while the local timer stops.
+The 120 µs entry and 250 µs exit estimates come from the SDK's RK3562
+example. Actual RK3506 entry and exit latencies have not been characterized.
+
+Before the USB host change below, CPU0 handled about 8000 USB interrupts
+per second. With the menu governor and a 2 ms minimum residency,
+the core repeatedly woke up just after entering deep idle. At a 14 V input
+this raised average idle draw from 908 to 947 mW. The TEO governor uses
+recent early wakeups to keep CPU0 in WFI during that traffic. An 8 ms
+minimum residency keeps the midpoint between the two states above one
+300 Hz scheduler tick, so TEO can still select WFI after the tick stops.
+With TEO, an 8 ms threshold and brightness 104, four paired tests averaged
+908 mW with WFI alone and 907 mW with per-core sleep enabled. The difference
+was within the variation between runs.
+
+To check the driver, governor and cumulative sleep statistics over SSH,
+run the following commands twice, several seconds apart. The counters
+report entries, microseconds and rejected requests respectively.
+
+```sh
+cd /sys/devices/system/cpu
+cat cpuidle/current_driver cpuidle/current_governor
+for state in cpu?/cpuidle/state1; do
+    echo "$state"
+    grep . "$state/usage" "$state/time" "$state/rejected"
+done
+```
+
+### USB host interrupts
+
+The Zero W's onboard hub (`1-1`, USB ID `1a86:8091`) keeps an interrupt
+request queued for port changes. Its polling interval is 256 ms. The stock
+SDK DWC2 driver enables start-of-frame interrupts for every high-speed USB
+microframe while a periodic request is queued. CPU0 therefore checks for
+work every 125 µs. See `dwc2_hcd_qh_add()` and `dwc2_hcd_qh_unlink()` in
+`drivers/usb/dwc2/hcd_queue.c` and `dwc2_sof_intr()` in `hcd_intr.c`.
+
+In six paired 10 s tests before patching, with brightness 104 and Wi-Fi
+connected, temporarily pausing the hub's port-change request reduced host
+interrupts from about 8000 to 4 per second. CPU0's reported time in
+`cpu-sleep` rose from 0.13% to 46.5%. The Korad measured 907.2 mW normally
+and 907.5 mW during the pause at 14 V. The difference was smaller than
+the variation between pairs.
+
+The [DWC2 patch](patches/lyra-dwc2-hub-sof.patch) keeps the request queued.
+When the directly attached hub is the only periodic endpoint, a timer
+restores start-of-frame interrupts 2 ms before its next scheduled poll.
+Adding another periodic endpoint restores normal scheduling immediately.
+The AIC8800DC Wi-Fi interface uses bulk transfers, which DWC2 can schedule
+directly while start-of-frame interrupts are masked.
+
+To check the rate, run `grep ff780000.usb /proc/interrupts` twice a second
+apart. The ADB gadget uses a separate controller at `ff740000.usb`. With
+the patch, a 60 s idle run averaged 75 host interrupts per second, 14.9%
+CPU0 sleep time and 912 mW at the supply. The main benefit is fewer CPU
+wakeups. The power readings showed no clear saving.
+
+## Wi-Fi power saving
+
+The dashboard loads `aic8800_fdrv` with basic power saving on (`ps_on=1`).
+The AIC8800DC firmware on the tested board advertises PS but lacks dynamic
+power saving and U-APSD. The SDK's `set_power_mgmt` callback returns success
+without sending a command to the firmware. Read the load-time settings in
+`/sys/module/aic8800_fdrv/parameters/`. The default `listen_itv=0` follows
+the access point's DTIM period and `listen_bcmc=1` retains broadcast and
+multicast reception.
+
 ## Boot display
 
 U-Boot and Linux share the Kia bitmap in `device/u-boot/logo-co6300.bmp`.

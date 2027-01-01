@@ -1,0 +1,118 @@
+Subject: [PATCH] usb: dwc2: defer SOF interrupts between Lyra hub polls
+
+The directly attached 1a86:8091 hub keeps its status URB pending.
+With no other periodic transfers this causes 8000 CPU interrupts per
+second for a poll every 256 ms. Keep the hub in the periodic schedule
+but mask SOF interrupts between polls. The existing enqueue path handles
+bulk and control transfers immediately when SOF interrupts are masked.
+
+--- kernel-6.1/drivers/usb/dwc2/hcd_queue.c
++++ kernel-6.1/drivers/usb/dwc2/hcd_queue.c
+@@ -1472,6 +1472,52 @@
+ 	return HRTIMER_NORESTART;
+ }
+ 
++/*
++ * The Lyra hub polls for port changes every 2048 microframes. Reuse
++ * its otherwise unused QH wait timer to wake the normal SOF scheduler
++ * shortly before the next poll. Unlink invalidates the callback under
++ * the host lock, and dwc2_hcd_qh_free() drains the timer before freeing.
++ */
++static enum hrtimer_restart dwc2_hub_sof_timer(struct hrtimer *t)
++{
++	struct dwc2_qh *qh = container_of(t, struct dwc2_qh, wait_timer);
++	struct dwc2_hsotg *hsotg = qh->hsotg;
++	unsigned long flags;
++	u32 mask;
++
++	spin_lock_irqsave(&hsotg->lock, flags);
++	if (!qh->wait_timer_cancel && !list_empty(&qh->qtd_list) &&
++	    hsotg->flags.b.port_connect_status && !hsotg->bus_suspended &&
++	    dwc2_is_host_mode(hsotg)) {
++		mask = dwc2_readl(hsotg, GINTMSK);
++		dwc2_writel(hsotg, mask | GINTSTS_SOF, GINTMSK);
++	}
++	spin_unlock_irqrestore(&hsotg->lock, flags);
++	return HRTIMER_NORESTART;
++}
++
++static void dwc2_defer_hub_sof(struct dwc2_hsotg *hsotg, struct dwc2_qh *qh,
++			       u16 frame)
++{
++	u16 remaining;
++	u32 mask;
++
++	if (qh->wait_timer.function != dwc2_hub_sof_timer ||
++	    hsotg->periodic_qh_count != 1 || hrtimer_active(&qh->wait_timer))
++		return;
++
++	/* Leave 16 microframes (2 ms) for timer latency and clock drift. */
++	remaining = dwc2_frame_num_dec(qh->next_active_frame, frame);
++	if (remaining <= 16 || remaining > qh->host_interval)
++		return;
++
++	mask = dwc2_readl(hsotg, GINTMSK);
++	dwc2_writel(hsotg, mask & ~GINTSTS_SOF, GINTMSK);
++	qh->wait_timer_cancel = false;
++	hrtimer_start(&qh->wait_timer, ns_to_ktime((remaining - 16) * 125000),
++		      HRTIMER_MODE_REL);
++}
++
+ /**
+  * dwc2_qh_init() - Initializes a QH structure
+  *
+@@ -1484,6 +1530,7 @@
+ static void dwc2_qh_init(struct dwc2_hsotg *hsotg, struct dwc2_qh *qh,
+ 			 struct dwc2_hcd_urb *urb, gfp_t mem_flags)
+ {
++	struct usb_device *udev = ((struct urb *)urb->priv)->dev;
+ 	int dev_speed = dwc2_host_get_speed(hsotg, urb->priv);
+ 	u8 ep_type = dwc2_hcd_get_pipe_type(&urb->pipe_info);
+ 	bool ep_is_in = !!dwc2_hcd_is_pipe_in(&urb->pipe_info);
+@@ -1503,6 +1550,13 @@
+ 	timer_setup(&qh->unreserve_timer, dwc2_unreserve_timer_fn, 0);
+ 	hrtimer_init(&qh->wait_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+ 	qh->wait_timer.function = &dwc2_wait_timer_fn;
++	if (IS_ENABLED(CONFIG_HIGH_RES_TIMERS) && hsotg->params.host_dma &&
++	    !hsotg->params.dma_desc_enable && ep_is_int && ep_is_in &&
++	    dev_speed == USB_SPEED_HIGH && urb->interval == 2048 &&
++	    udev->level == 1 && udev->descriptor.bDeviceClass == USB_CLASS_HUB &&
++	    le16_to_cpu(udev->descriptor.idVendor) == 0x1a86 &&
++	    le16_to_cpu(udev->descriptor.idProduct) == 0x8091)
++		qh->wait_timer.function = dwc2_hub_sof_timer;
+ 	qh->ep_type = ep_type;
+ 	qh->ep_is_in = ep_is_in;
+ 
+@@ -1729,11 +1783,10 @@
+ 	status = dwc2_schedule_periodic(hsotg, qh);
+ 	if (status)
+ 		return status;
+-	if (!hsotg->periodic_qh_count) {
+-		intr_mask = dwc2_readl(hsotg, GINTMSK);
+-		intr_mask |= GINTSTS_SOF;
+-		dwc2_writel(hsotg, intr_mask, GINTMSK);
+-	}
++	/* A new periodic endpoint must also end a hub-only SOF pause. */
++	intr_mask = dwc2_readl(hsotg, GINTMSK);
++	if (!(intr_mask & GINTSTS_SOF))
++		dwc2_writel(hsotg, intr_mask | GINTSTS_SOF, GINTMSK);
+ 	hsotg->periodic_qh_count++;
+ 
+ 	return 0;
+@@ -2000,12 +2053,14 @@
+ 	 * Note: we purposely use the frame_number from the "hsotg" structure
+ 	 * since we know SOF interrupt will handle future frames.
+ 	 */
+-	if (dwc2_frame_num_le(qh->next_active_frame, hsotg->frame_number))
++	if (dwc2_frame_num_le(qh->next_active_frame, hsotg->frame_number)) {
+ 		list_move_tail(&qh->qh_list_entry,
+ 			       &hsotg->periodic_sched_ready);
+-	else
++	} else {
+ 		list_move_tail(&qh->qh_list_entry,
+ 			       &hsotg->periodic_sched_inactive);
++		dwc2_defer_hub_sof(hsotg, qh, frame_number);
++	}
+ }
+ 
+ /**
