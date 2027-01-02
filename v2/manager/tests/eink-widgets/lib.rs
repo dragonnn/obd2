@@ -13,6 +13,8 @@ use embedded_graphics::{
 use epdsi::graphics::buffer::{DisplayRotation, PageBuffer};
 use profont::PROFONT_9_POINT;
 
+#[path = "../../src/tasks/eink/debug.rs"]
+mod debug;
 #[path = "../../src/tasks/eink/status.rs"]
 mod status;
 #[path = "../../src/tasks/eink/widgets/mod.rs"]
@@ -166,6 +168,45 @@ fn bottom_status_rows_keep_prefixes_and_clock_fixed() {
             window(24, 136, 108),
         ]
     );
+}
+
+#[test]
+fn debug_label_tracks_core_debug_and_rtt_progress() {
+    let mut monitor = debug::DebugMonitor::default();
+    assert_eq!(monitor.observe(false, 0, 40, 0), "");
+    assert_eq!(monitor.observe(true, 60, 60, 20_000), "DBG");
+    assert_eq!(monitor.observe(true, 60, 90, 30_000), "DBG");
+    assert_eq!(monitor.observe(true, 90, 120, 40_000), "DBG");
+    assert_eq!(monitor.observe(true, 90, 130, 49_999), "DBG");
+    assert_eq!(monitor.observe(true, 90, 12, 50_000), "DRT"); // writer wrapped
+    assert_eq!(monitor.observe(true, 12, 16, 51_000), "DBG"); // reader resumed
+    assert_eq!(monitor.observe(true, 12, 16, 61_000), "DRT");
+    assert_eq!(monitor.observe(true, 16, 16, 62_000), "DBG"); // drained
+    assert_eq!(monitor.observe(true, 16, 40, 75_000), "DBG");
+    assert_eq!(monitor.observe(true, 16, 45, 85_000), "DRT");
+    assert_eq!(monitor.observe(false, 16, 45, 86_000), "");
+    assert_eq!(monitor.observe(true, 16, 45, 96_000), "DBG"); // fresh session
+}
+
+#[test]
+fn debug_label_fits_beside_sync_and_only_refreshes_on_change() {
+    let mut panel = Eink::new();
+    let mut status = status::Status::new(panel.size());
+    status.radio.set_text("Sync: Search").unwrap();
+    block_on(status.radio.draw(&mut panel)).unwrap();
+    let initial = panel.pixels.clone();
+
+    status.debug.set_text("DBG").unwrap();
+    assert!(block_on(status.debug.draw(&mut panel)).unwrap());
+    assert_eq!(panel.updates[1], Rectangle::new(Point::new(8, 226), Size::new(11, 18)));
+    status.debug.set_text("DBG").unwrap();
+    assert!(!block_on(status.debug.draw(&mut panel)).unwrap());
+    status.debug.set_text("DRT").unwrap();
+    assert!(block_on(status.debug.draw(&mut panel)).unwrap());
+    assert_eq!(panel.updates[2], panel.updates[1]);
+    status.debug.set_text("").unwrap();
+    assert!(block_on(status.debug.draw(&mut panel)).unwrap());
+    assert_eq!(panel.pixels, initial);
 }
 
 #[test]

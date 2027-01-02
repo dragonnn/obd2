@@ -8,6 +8,7 @@ pub(super) struct Status {
     pub dashboard: Text,
     pub radio: Text,
     pub readings: Text<24>,
+    pub debug: Text<3>,
 }
 
 impl Status {
@@ -23,6 +24,7 @@ impl Status {
             car: label(margin, top),
             dashboard: label(margin, bottom),
             radio: label(right_column, bottom),
+            debug: Text::new(size.width as i32 - margin - 3 * glyph.width as i32, bottom),
             readings: Text::new(right_column, top).with_alignment(Alignment::Left),
         }
     }

@@ -6,6 +6,7 @@ use hsmc::{Duration, statechart};
 use types::{Pid, PidKind};
 
 use super::{
+    debug::DebugMonitor,
     status::Status,
     widgets::{BACKGROUND, Panel, Widget},
 };
@@ -45,6 +46,7 @@ pub struct EinkContext {
     eink: BoardEink,
     temperature: TemperatureControl,
     status: Status,
+    debug: DebugMonitor,
     car_state: EinkCarState,
     panel: Panel,
     refreshes: Obd2RefreshReceiver,
@@ -148,6 +150,10 @@ impl EinkContext {
         if let Err(error) = self.status.readings.draw(&mut self.eink).await {
             warn!("eink footer update failed: {}", error);
         }
+        self.status.debug.set_text(self.debug.label()).unwrap();
+        if let Err(error) = self.status.debug.draw(&mut self.eink).await {
+            warn!("eink debug label update failed: {}", error);
+        }
     }
 }
 
@@ -250,6 +256,7 @@ pub async fn run(mut eink: BoardEink) {
         eink,
         temperature: TemperatureControl::new(),
         status,
+        debug: DebugMonitor::default(),
         car_state: EinkCarState::AwaitIgnition,
         panel: Panel::new(0, 0),
         refreshes: subscribe_to_obd2_refreshes(),
